@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Overblog\GraphQLBundle\Tests\Request;
 
 use GraphQL\Executor\Promise\Adapter\ReactPromiseAdapter;
+use GraphQL\Language\Parser;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
+use GraphQL\Validator\DocumentValidator;
+use GraphQL\Validator\Rules\DisableIntrospection;
 use Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema;
 use Overblog\GraphQLBundle\Executor\Executor;
 use Overblog\GraphQLBundle\Request\Executor as RequestExecutor;
@@ -19,6 +22,8 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 
 final class ExecutorTest extends TestCase
 {
+    private const INTROSPECTION_QUERY = '{ __schema { queryType { name } } }';
+
     protected function getMockedExecutor(?TypeResolver $typeResolver = null): RequestExecutor
     {
         /** @var EventDispatcher&MockObject $dispatcher */
@@ -174,5 +179,31 @@ final class ExecutorTest extends TestCase
         $resolved = $executor->getSchema(null);
 
         $this->assertSame($schema, $resolved);
+    }
+
+    public function testIntrospectionCompatibilityMethodsToggleValidation(): void
+    {
+        $executor = $this->getMockedExecutor();
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name' => 'Query',
+                'fields' => [
+                    'value' => ['type' => 'String'],
+                ],
+            ]),
+        ]);
+        $document = Parser::parse(self::INTROSPECTION_QUERY);
+
+        try {
+            $executor->disableIntrospectionQuery();
+            $errors = DocumentValidator::validate($schema, $document);
+            self::assertCount(1, $errors);
+            self::assertSame(DisableIntrospection::introspectionDisabledMessage(), $errors[0]->getMessage());
+
+            $executor->enableIntrospectionQuery();
+            self::assertSame([], DocumentValidator::validate($schema, $document));
+        } finally {
+            $executor->enableIntrospectionQuery();
+        }
     }
 }
