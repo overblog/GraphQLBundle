@@ -14,6 +14,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
 
+use function array_flip;
 use function array_replace;
 use function array_unique;
 use function array_values;
@@ -79,15 +80,23 @@ abstract class TaggedServiceMappingPass implements CompilerPassInterface
         $services = [];
         $options = [];
         $aliasesMap = [];
+        $reservedAliases = $this->getReservedAliases($resolverDefinition);
+        $reservedIDs = [] === $reservedAliases ? [] : array_flip($reservedAliases);
 
         foreach ($mapping as $solutionID => $attributes) {
+            if (isset($reservedIDs[$solutionID])) {
+                continue;
+            }
+
             $attributes['aliases'] = array_values(array_unique($attributes['aliases']));
             $serviceID = $attributes['id'];
 
             $services[$serviceID] = new Reference($serviceID);
             $options[$solutionID] = $attributes;
             foreach ($attributes['aliases'] as $alias) {
-                $aliasesMap[$alias] = $solutionID;
+                if (!isset($reservedAliases[$alias])) {
+                    $aliasesMap[$alias] = $solutionID;
+                }
             }
         }
 
@@ -136,6 +145,17 @@ abstract class TaggedServiceMappingPass implements CompilerPassInterface
         $attributes = array_replace($default, $attributes);
 
         return $attributes;
+    }
+
+    /**
+     * Aliases that must not be attributed to a tagged service, with the id of the solution they belong
+     * to: a tagged service with that id is not registered either.
+     *
+     * @return array<string, string> alias => solution id
+     */
+    protected function getReservedAliases(Definition $resolverDefinition): array
+    {
+        return [];
     }
 
     abstract protected function getTagName(): string;

@@ -8,6 +8,7 @@ use Psr\Container\ContainerInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 
+use function array_flip;
 use function array_key_exists;
 use function array_keys;
 use function array_replace;
@@ -51,6 +52,29 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
     private array $lazySolutions = [];
 
     /**
+     * Solutions known at container compile time that are all created the same way (the generated
+     * types). A single map describes them, instead of a service, a locator entry and options each.
+     *
+     * @var (callable(string): mixed)|null creates a solution from its id
+     */
+    private $compiledSolutionFactory;
+
+    /**
+     * @var array<string, string> alias => solution id
+     */
+    private array $factorySolutionIds = [];
+
+    /**
+     * @var array<string, string>|null solution id => alias, only built when a solution is addressed by its id
+     */
+    private ?array $factorySolutionAliases = null;
+
+    /**
+     * @var array<string, mixed> options shared by the solutions of the factory
+     */
+    private array $factorySolutionOptions = [];
+
+    /**
      * Registers all the solutions known at compile time in a single call.
      *
      * As with addSolution(), the last registration of an id or of an alias wins: solutions registered
@@ -83,6 +107,44 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
         return $this;
     }
 
+    /**
+     * Registers solutions that are created on demand by one factory, in a single call. They replace
+     * the ones of a previous call.
+     *
+     * Each of them has exactly one alias. As with addSolution(), the last registration of an id or of
+     * an alias wins.
+     *
+     * @param callable(string): mixed $factory creates a solution from its id
+     * @param array<string, string>   $ids     alias => solution id
+     * @param array<string, mixed>    $options options shared by all these solutions
+     *
+     * @return $this
+     */
+    public function setSolutionsFromFactory(callable $factory, array $ids, array $options = []): self
+    {
+        foreach ($this->factorySolutionIds as $id) {
+            unset($this->lazySolutions[$id]);
+        }
+
+        if ([] !== $this->solutionsFactory) {
+            foreach ($ids as $id) {
+                unset($this->solutionsFactory[$id], $this->solutions[$id], $this->solutionOptions[$id]);
+            }
+        }
+        foreach ($this->aliases as $alias => $id) {
+            if (isset($ids[$alias])) {
+                unset($this->aliases[$alias]);
+            }
+        }
+
+        $this->compiledSolutionFactory = $factory;
+        $this->factorySolutionIds = $ids;
+        $this->factorySolutionAliases = null;
+        $this->factorySolutionOptions = $options;
+
+        return $this;
+    }
+
     public function addSolution(string $id, callable $factory, array $aliases = [], array $options = []): self
     {
         $this->addAliases($id, $aliases);
@@ -98,7 +160,10 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
     {
         $id = $this->aliases[$id] ?? $id;
 
-        return isset($this->solutionsFactory[$id]) || isset($this->lazySolutionOptions[$id]);
+        return isset($this->solutionsFactory[$id])
+            || isset($this->lazySolutionOptions[$id])
+            || isset($this->factorySolutionIds[$id])
+            || null !== $this->getFactorySolutionAlias($id);
     }
 
     /**
@@ -116,12 +181,18 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
 
     public function getSolutionAliases(string $id): array
     {
-        return array_keys($this->aliases, $id);
+        $aliases = array_keys($this->aliases, $id);
+
+        if (null !== ($alias = $this->getFactorySolutionAlias($id)) && !isset($this->aliases[$alias])) {
+            $aliases[] = $alias;
+        }
+
+        return $aliases;
     }
 
     public function getAliases(): array
     {
-        return $this->aliases;
+        return [] === $this->factorySolutionIds ? $this->aliases : $this->aliases + $this->factorySolutionIds;
     }
 
     /**
@@ -129,9 +200,27 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
      */
     public function getSolutionOptions(string $id)
     {
-        $id = $this->aliases[$id] ?? $id;
+        $alias = null;
+        if (isset($this->aliases[$id])) {
+            $id = $this->aliases[$id];
+        } elseif (isset($this->factorySolutionIds[$id])) {
+            $alias = $id;
+            $id = $this->factorySolutionIds[$id];
+        }
 
-        return $this->solutionOptions[$id] ?? $this->lazySolutionOptions[$id] ?? [];
+        if (isset($this->solutionOptions[$id])) {
+            return $this->solutionOptions[$id];
+        }
+
+        if (isset($this->lazySolutionOptions[$id])) {
+            return $this->lazySolutionOptions[$id];
+        }
+
+        if (null !== ($alias ??= $this->getFactorySolutionAlias($id))) {
+            return ['id' => $id, 'aliases' => [$alias], 'alias' => $alias] + $this->factorySolutionOptions;
+        }
+
+        return [];
     }
 
     /**
@@ -157,7 +246,13 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
      */
     private function loadSolution(string $id)
     {
-        $id = $this->aliases[$id] ?? $id;
+        $fromFactory = false;
+        if (isset($this->aliases[$id])) {
+            $id = $this->aliases[$id];
+        } elseif (isset($this->factorySolutionIds[$id])) {
+            $id = $this->factorySolutionIds[$id];
+            $fromFactory = true;
+        }
 
         // runtime registered solutions take precedence over compiled ones
         if (isset($this->solutionsFactory[$id])) {
@@ -174,11 +269,13 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
             return $this->lazySolutions[$id];
         }
 
-        if (!isset($this->lazySolutionOptions[$id])) {
+        if (!$fromFactory && isset($this->lazySolutionOptions[$id])) {
+            $solution = $this->getSolutionsLocator($serviceId = $this->lazySolutionOptions[$id]['id'] ?? $id)->get($serviceId);
+        } elseif ($fromFactory || null !== $this->getFactorySolutionAlias($id)) {
+            $solution = ($this->compiledSolutionFactory)($id);
+        } else {
             return null;
         }
-
-        $solution = $this->getSolutionsLocator($serviceId = $this->lazySolutionOptions[$id]['id'] ?? $id)->get($serviceId);
 
         // registered before it is announced, a solution may be asked for again while it is
         $this->lazySolutions[$id] = $solution;
@@ -214,6 +311,20 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
         return $locator;
     }
 
+    /**
+     * The alias of a solution of the factory, addressed by its id (not the usual way to ask for one).
+     */
+    private function getFactorySolutionAlias(string $id): ?string
+    {
+        if ([] === $this->factorySolutionIds) {
+            return null;
+        }
+
+        $this->factorySolutionAliases ??= array_flip($this->factorySolutionIds);
+
+        return isset($this->factorySolutionAliases[$id]) ? (string) $this->factorySolutionAliases[$id] : null;
+    }
+
     private function addAliases(string $id, array $aliases): void
     {
         foreach ($aliases as $alias) {
@@ -229,6 +340,9 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
         $solutions = [];
         foreach ($this->lazySolutionOptions as $name => $options) {
             $solutions[$name] = $this->loadSolution((string) $name);
+        }
+        foreach ($this->factorySolutionIds as $name) {
+            $solutions[$name] = $this->loadSolution($name);
         }
         foreach ($this->solutionsFactory as $name => $factory) {
             $solutions[$name] = $this->loadSolution((string) $name);
