@@ -15,6 +15,7 @@ use Overblog\GraphQLBundle\DependencyInjection\Compiler\ResolverMethodAliasesPas
 use Overblog\GraphQLBundle\DependencyInjection\Compiler\TypeGeneratorPass;
 use Overblog\GraphQLBundle\DependencyInjection\Compiler\TypeTaggedServiceMappingPass;
 use Overblog\GraphQLBundle\DependencyInjection\OverblogGraphQLExtension;
+use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
@@ -24,7 +25,15 @@ final class OverblogGraphQLBundle extends Bundle
 {
     public function boot(): void
     {
-        if ($this->container->has('overblog_graphql.cache_compiler')) {
+        // Hot path: executed on every kernel boot (i.e. on every request with PHP-FPM), even for
+        // non GraphQL routes. Only the class map is needed here, not the whole type generator service.
+        if ($this->container->hasParameter('overblog_graphql.classes_map_file')) {
+            /** @var string|null $classMapFile */
+            $classMapFile = $this->container->getParameter('overblog_graphql.classes_map_file');
+            if (null !== $classMapFile) {
+                TypeGenerator::loadClassMap($classMapFile);
+            }
+        } elseif ($this->container->has('overblog_graphql.cache_compiler')) {
             $this->container->get('overblog_graphql.cache_compiler')->loadClasses(); // @phpstan-ignore-line
         }
     }
