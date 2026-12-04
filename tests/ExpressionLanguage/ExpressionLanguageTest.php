@@ -7,10 +7,40 @@ namespace Overblog\GraphQLBundle\Tests\ExpressionLanguage;
 use Overblog\GraphQLBundle\ExpressionLanguage\ExpressionLanguage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\ExpressionLanguage\Expression;
+use Symfony\Component\ExpressionLanguage\ExpressionLanguage as BaseExpressionLanguage;
 
 final class ExpressionLanguageTest extends TestCase
 {
+    public function testDefaultParserCacheOnlyKeepsRecentExpressions(): void
+    {
+        $expressionLanguage = new ExpressionLanguage();
+
+        for ($i = 0; $i < 300; ++$i) {
+            $this->assertSame('('.$i.' + $value)', $expressionLanguage->compile($i.' + value', ['value']));
+        }
+        // parsed again once evicted, with the same result
+        $this->assertSame('(0 + $value)', $expressionLanguage->compile('0 + value', ['value']));
+
+        $cache = (new ReflectionProperty(BaseExpressionLanguage::class, 'cache'))->getValue($expressionLanguage);
+        $this->assertInstanceOf(ArrayAdapter::class, $cache);
+        $this->assertCount(256, $cache->getValues());
+    }
+
+    public function testConfiguredParserCacheIsUsedAsIs(): void
+    {
+        $cache = new ArrayAdapter();
+        $expressionLanguage = new ExpressionLanguage($cache);
+
+        for ($i = 0; $i < 300; ++$i) {
+            $expressionLanguage->compile($i.' + value', ['value']);
+        }
+
+        $this->assertCount(300, $cache->getValues());
+    }
+
     /**
      * @param Expression|string $expression
      */

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\ExpressionLanguage;
 
+use Psr\Cache\CacheItemPoolInterface;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\ExpressionLanguage\Expression;
+use Symfony\Component\ExpressionLanguage\ExpressionFunctionProviderInterface;
 use Symfony\Component\ExpressionLanguage\ExpressionLanguage as BaseExpressionLanguage;
 use Symfony\Component\ExpressionLanguage\Lexer;
 use Symfony\Component\ExpressionLanguage\SyntaxError;
@@ -20,7 +23,24 @@ final class ExpressionLanguage extends BaseExpressionLanguage
     public const KNOWN_NAMES = ['value', 'args', 'context', 'info', 'object', 'validator', 'errors', 'childrenComplexity', 'typeName', 'fieldName'];
     public const EXPRESSION_TRIGGER = '@=';
 
+    /**
+     * Size of the parser cache when none is configured.
+     */
+    private const MAX_CACHED_EXPRESSIONS = 256;
+
     public array $globalNames = [];
+
+    /**
+     * @param iterable<ExpressionFunctionProviderInterface> $providers
+     */
+    public function __construct(?CacheItemPoolInterface $cache = null, iterable $providers = [])
+    {
+        // The default cache of the component keeps every parsed expression for as long as this object
+        // lives. Types are generated from thousands of expressions on big schemas, nearly all of them
+        // different: only the most recently used ones are worth keeping.
+        // @phpstan-ignore-next-line (providers are an array before Symfony 6.1)
+        parent::__construct($cache ?? new ArrayAdapter(0, true, 0, self::MAX_CACHED_EXPRESSIONS), $providers);
+    }
 
     public function addGlobalName(string $index, string $name): void
     {

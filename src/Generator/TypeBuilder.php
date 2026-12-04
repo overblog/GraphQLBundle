@@ -86,6 +86,11 @@ final class TypeBuilder
     private string $gqlServices = '$'.TypeGenerator::GRAPHQL_SERVICES;
     private bool $isSymfony74Plus;
 
+    /**
+     * @var array<string, mixed> parsed type definitions of built-in scalars, see buildType()
+     */
+    private array $parsedScalarTypes = [];
+
     public function __construct(ExpressionConverter $expressionConverter, string $namespace)
     {
         $this->expressionConverter = $expressionConverter;
@@ -163,7 +168,9 @@ final class TypeBuilder
      */
     private function buildType(string $typeDefinition)
     {
-        $typeNode = Parser::parseType($typeDefinition);
+        // The definitions of built-in scalars ("String", "ID!", "[Int!]"...) come back for most fields
+        // and arguments, and the parsed node is only read: no need to parse them again and again.
+        $typeNode = $this->parsedScalarTypes[$typeDefinition] ?? Parser::parseType($typeDefinition);
 
         $isReference = false;
         $type = $this->wrapTypeRecursive($typeNode, $isReference);
@@ -173,6 +180,8 @@ final class TypeBuilder
             // for performance reasons
             return ArrowFunction::new($type);
         }
+
+        $this->parsedScalarTypes[$typeDefinition] = $typeNode;
 
         return $type;
     }
