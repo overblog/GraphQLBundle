@@ -1,0 +1,14 @@
+imports:
+    - { resource: ../public/config.yml }
+
+services:
+    # kept between the kernels of a test, as a real pool is between requests
+    app.graphql_document_cache:
+        class: Symfony\Component\Cache\Adapter\FilesystemAdapter
+        arguments: ['graphql', 0, '%kernel.cache_dir%/graphql_documents']
+        public: true
+
+overblog_graphql:
+    document_cache: app.graphql_document_cache
+    definitions:
+        class_namespace: "Overblog\\GraphQLBundle\\DocumentCachePublic\\__DEFINITIONS__"

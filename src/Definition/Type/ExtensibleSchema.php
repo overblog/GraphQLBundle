@@ -25,6 +25,26 @@ class ExtensibleSchema extends Schema
     /** @var SchemaExtensionInterface[] */
     private array $extensions = [];
 
+    private ?string $name = null;
+
+    /**
+     * Name of the schema in the bundle configuration, null if unknown.
+     */
+    public function getName(): ?string
+    {
+        return $this->name;
+    }
+
+    /**
+     * @return $this
+     */
+    public function setName(?string $name)
+    {
+        $this->name = $name;
+
+        return $this;
+    }
+
     /**
      * @param SchemaExtensionInterface[] $extensions
      *
