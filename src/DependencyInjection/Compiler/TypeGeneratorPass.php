@@ -11,6 +11,7 @@ use Overblog\GraphQLBundle\Generator\Converter\ExpressionConverter;
 use Overblog\GraphQLBundle\Generator\TypeBuilder;
 use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Overblog\GraphQLBundle\Generator\TypeGeneratorOptions;
+use Overblog\GraphQLBundle\Generator\TypesConfigPacker;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -22,6 +23,8 @@ use function substr;
 
 final class TypeGeneratorPass implements CompilerPassInterface
 {
+    private const TYPES_CONFIG_PARAMETER = 'overblog_graphql_types.config';
+
     /**
      * @throws Exception
      */
@@ -31,7 +34,7 @@ final class TypeGeneratorPass implements CompilerPassInterface
         // while we are in compilation phase.
         // See https://github.com/overblog/GraphQLBundle/issues/899
         $typeGenerator = new TypeGenerator(
-            $container->getParameter('overblog_graphql_types.config'),
+            $this->getTypesConfig($container),
             new TypeBuilder(
                 new ExpressionConverter(new ExpressionLanguage()),
                 $container->getParameter('overblog_graphql.class_namespace')
@@ -65,6 +68,26 @@ final class TypeGeneratorPass implements CompilerPassInterface
             $alias = preg_replace('/Type$/', '', $portion);
             $this->setTypeServiceDefinition($container, $class, $alias);
         }
+    }
+
+    /**
+     * The processed configuration of all types: the parameter, or the packed form the generator
+     * service was given instead of it (see PackTypesConfigPass).
+     *
+     * @return array|string
+     */
+    private function getTypesConfig(ContainerBuilder $container)
+    {
+        if (!$container->hasParameter(self::TYPES_CONFIG_PARAMETER) && $container->hasDefinition(TypeGenerator::class)) {
+            $packed = $container->getDefinition(TypeGenerator::class)->getArguments()[0] ?? null;
+
+            if (TypesConfigPacker::isPacked($packed)) {
+                return $packed;
+            }
+        }
+
+        // @phpstan-ignore-next-line
+        return $container->getParameter(self::TYPES_CONFIG_PARAMETER);
     }
 
     private function setTypeServiceDefinition(ContainerBuilder $container, string $class, string $alias): void

@@ -90,7 +90,13 @@ final class ConfigParserPass implements CompilerPassInterface
     public function process(ContainerBuilder $container): void
     {
         $config = $this->processConfiguration([$this->getConfigs($container)]);
-        $container->setParameter($this->getAlias().'.config', $config);
+
+        // Opted out of the parameter, the configuration goes straight to the type generator, packed. As a
+        // parameter of the container being compiled it is copied in full (twice) when parameters get
+        // resolved, which is what the memory peak of the compilation is made of on big schemas.
+        if (!PackTypesConfigPass::pack($container, $config, false)) {
+            $container->setParameter($this->getAlias().'.config', $config);
+        }
     }
 
     public function processConfiguration(array $configs): array

@@ -11,6 +11,7 @@ use Overblog\GraphQLBundle\Generator\Converter\ExpressionConverter;
 use Overblog\GraphQLBundle\Generator\TypeBuilder;
 use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Overblog\GraphQLBundle\Generator\TypeGeneratorOptions;
+use Overblog\GraphQLBundle\Generator\TypesConfigPacker;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
@@ -73,6 +74,32 @@ final class TypeGeneratorTest extends TestCase
         }
     }
 
+    public function testPackedConfigurationGivesTheSameFiles(): void
+    {
+        $types = [];
+        for ($i = 0; $i < 2 * TypesConfigPacker::TYPES_PER_CHUNK + 5; ++$i) {
+            $types[] = 'Type'.$i;
+        }
+        $baseDir = sys_get_temp_dir().'/ogb-type-generator-'.bin2hex(random_bytes(6));
+
+        try {
+            $fromArray = $this->createGenerator($baseDir.'/array', $types)->compile(TypeGenerator::MODE_WRITE);
+            $fromPacked = $this->createGenerator($baseDir.'/packed', $types, true)->compile(TypeGenerator::MODE_WRITE);
+
+            $this->assertCount(count($types), $fromPacked);
+            $this->assertSame(array_keys($fromArray), array_keys($fromPacked));
+            // same mapping without generating anything
+            $this->assertSame($fromPacked, $this->createGenerator($baseDir.'/packed', $types, true)->compile(TypeGenerator::MODE_MAPPING_ONLY));
+
+            foreach ($fromArray as $class => $file) {
+                $this->assertFileEquals($file, $fromPacked[$class]);
+            }
+            $this->assertFileEquals($baseDir.'/array/__classes.map', $baseDir.'/packed/__classes.map');
+        } finally {
+            (new Filesystem())->remove($baseDir);
+        }
+    }
+
     public static function getPermissionsProvider(): Generator
     {
         // default permission when using default cache dir
@@ -81,5 +108,29 @@ final class TypeGeneratorTest extends TestCase
         yield [0775, '/src', null];
         // custom permissions
         yield [0755, null, 0755];
+    }
+
+    /**
+     * @param string[] $types
+     */
+    private function createGenerator(string $cacheDir, array $types, bool $packed = false): TypeGenerator
+    {
+        $configs = [];
+        foreach ($types as $name) {
+            $configs[$name] = [
+                'type' => 'object',
+                'class_name' => $name.'Type',
+                'inherits' => [],
+                'decorator' => false,
+                'config' => ['name' => $name, 'fields' => ['id' => ['type' => 'ID!']], 'interfaces' => [], 'builders' => []],
+            ];
+        }
+
+        return new TypeGenerator(
+            $packed ? TypesConfigPacker::pack($configs) : $configs,
+            new TypeBuilder(new ExpressionConverter(new ExpressionLanguage()), 'App'),
+            $this->createMock(EventDispatcherInterface::class),
+            new TypeGeneratorOptions('App', $cacheDir, true)
+        );
     }
 }

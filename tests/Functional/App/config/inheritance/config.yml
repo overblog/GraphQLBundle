@@ -4,6 +4,8 @@ imports:
 overblog_graphql:
     definitions:
         class_namespace: "Overblog\\GraphQLBundle\\Inheritance\\__DEFINITIONS__"
+        # the test inspects the processed types configuration (the default, the other test apps opt out)
+        expose_types_config_parameter: true
         schema:
             query: Query
             mutation: ~

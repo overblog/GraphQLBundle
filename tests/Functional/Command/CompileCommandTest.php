@@ -46,6 +46,13 @@ final class CompileCommandTest extends TestCase
         }
     }
 
+    public function testTypesConfigurationIsNotDumpedAsParameter(): void
+    {
+        // the generator gets it packed (see PackTypesConfigPass), the other tests prove it still compiles
+        $this->assertFalse(static::$kernel->getContainer()->hasParameter('overblog_graphql_types.config'));
+        $this->assertNotEmpty($this->typesMapping);
+    }
+
     public function testGeneration(): void
     {
         $this->commandTester->execute([]);

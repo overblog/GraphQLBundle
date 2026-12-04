@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Overblog\GraphQLBundle\Tests\DependencyInjection\Compiler;
 
 use Overblog\GraphQLBundle\DependencyInjection\Compiler\ConfigParserPass;
+use Overblog\GraphQLBundle\DependencyInjection\Compiler\PackTypesConfigPass;
 use Overblog\GraphQLBundle\DependencyInjection\TypesConfiguration;
+use Overblog\GraphQLBundle\Generator\TypeGenerator;
+use Overblog\GraphQLBundle\Generator\TypesConfigPacker;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Throwable;
 
 use function array_keys;
@@ -17,11 +21,13 @@ use function count;
 use function sprintf;
 
 /**
- * The pass hands the types to the config tree in chunks: the result has to be what processing
- * everything at once gives.
+ * The pass hands the types to the config tree in chunks, and their configuration straight to the
+ * type generator: the result has to be what processing everything at once through a parameter gives.
  */
 final class TypesConfigProcessingTest extends TestCase
 {
+    private const PARAMETER = 'overblog_graphql_types.config';
+
     public function testChunksGiveTheResultOfProcessingAllTypesAtOnce(): void
     {
         $types = self::types(250);
@@ -98,6 +104,105 @@ final class TypesConfigProcessingTest extends TestCase
         // keys the processors of the bundle do not support
         yield 'list of named types' => [[[['name' => 'Foo'] + $object, ['name' => 'Bar'] + $object]]];
         yield 'numeric keys' => [[[5 => ['name' => 'Foo'] + $object, 'Bar' => $object]]];
+    }
+
+    public function testConfigurationGoesStraightToTheGenerator(): void
+    {
+        $container = $this->createContainer();
+        $container->setParameter('query.user.description', 'never used');
+        // nothing the parameter bag would have to resolve
+        $container->setParameter('overblog_graphql.config', self::bundleConfig('yaml'));
+
+        (new ConfigParserPass())->process($container);
+
+        $this->assertFalse($container->hasParameter(self::PARAMETER));
+        $packed = $container->getDefinition(TypeGenerator::class)->getArgument(0);
+        $this->assertTrue(TypesConfigPacker::isPacked($packed));
+
+        $config = TypesConfigPacker::unpack($packed);
+        $this->assertArrayHasKey('PageInfo', $config);
+        $this->assertArrayNotHasKey('Query', $config);
+
+        // the pass that packs resolved parameters has nothing left to do
+        (new PackTypesConfigPass())->process($container);
+        $this->assertSame($packed, $container->getDefinition(TypeGenerator::class)->getArgument(0));
+    }
+
+    public function testPlaceholdersAreResolvedBeforeTheConfigurationIsPacked(): void
+    {
+        $container = $this->createContainer();
+        $container->setParameter('query.user.description', '100% the current user');
+        $container->setParameter('overblog_graphql.config', self::bundleConfig('packing'));
+
+        (new ConfigParserPass())->process($container);
+
+        // whether the parameter exists does not depend on what the types contain
+        $this->assertFalse($container->hasParameter(self::PARAMETER));
+        $config = TypesConfigPacker::unpack($container->getDefinition(TypeGenerator::class)->getArgument(0));
+        $this->assertSame('100% the current user', $config['Query']['config']['fields']['user']['description']);
+        $this->assertSame('@=query("user", args)', $config['Query']['config']['fields']['user']['resolve']);
+    }
+
+    public function testConfigurationReferringToAParameterDefinedLaterIsLeftToTheParameterBag(): void
+    {
+        $container = $this->createContainer();
+        $container->setParameter('overblog_graphql.config', self::bundleConfig('packing'));
+
+        (new ConfigParserPass())->process($container);
+
+        $placeholder = '%'.self::PARAMETER.'%';
+        $this->assertSame($placeholder, $container->getDefinition(TypeGenerator::class)->getArgument(0));
+        /** @var array<string, mixed> $config */
+        $config = $container->getParameterBag()->get(self::PARAMETER);
+        $this->assertSame('%query.user.description%', $config['Query']['config']['fields']['user']['description']);
+
+        // once resolved (what the container does between the two passes), it is packed like any other
+        $container->setParameter('query.user.description', '100% the current user');
+        $container->getParameterBag()->resolve();
+        (new PackTypesConfigPass())->process($container);
+
+        $this->assertFalse($container->hasParameter(self::PARAMETER));
+        $config = TypesConfigPacker::unpack($container->getDefinition(TypeGenerator::class)->getArgument(0));
+        $this->assertSame('100% the current user', $config['Query']['config']['fields']['user']['description']);
+        $this->assertSame('@=query("user", args)', $config['Query']['config']['fields']['user']['resolve']);
+    }
+
+    public function testConfigurationStaysAParameterOnDemand(): void
+    {
+        $container = $this->createContainer();
+        $container->setParameter('overblog_graphql.expose_types_config_parameter', true);
+        $container->setParameter('overblog_graphql.config', self::bundleConfig('yaml'));
+
+        (new ConfigParserPass())->process($container);
+
+        /** @var array<string, mixed> $config */
+        $config = $container->getParameter(self::PARAMETER);
+        $this->assertArrayHasKey('PageInfo', $config);
+        $this->assertSame('%'.self::PARAMETER.'%', $container->getDefinition(TypeGenerator::class)->getArgument(0));
+    }
+
+    private function createContainer(): ContainerBuilder
+    {
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.bundles', []);
+        $container->setParameter('kernel.debug', false);
+        // packing is opt-in
+        $container->setParameter('overblog_graphql.expose_types_config_parameter', false);
+        $container->setParameter(self::PARAMETER, []);
+        $container->register(TypeGenerator::class, TypeGenerator::class)
+            ->setArguments(['%'.self::PARAMETER.'%', 'builder', 'dispatcher', 'options']);
+
+        return $container;
+    }
+
+    /**
+     * The built-in types (relay) of the bundle, plus the types of the given mapping directory.
+     */
+    private static function bundleConfig(string $mapping): array
+    {
+        $types = 'packing' === $mapping ? [['types' => ['yaml'], 'dir' => __DIR__.'/../mapping/packing']] : [];
+
+        return ['definitions' => ['mappings' => ['types' => $types]], 'doctrine' => ['types_mapping' => []]];
     }
 
     private static function processAtOnce(array $configs): array
