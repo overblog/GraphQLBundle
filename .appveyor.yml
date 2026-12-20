@@ -1,3 +1,5 @@
+image: Visual Studio 2022
+
 build: false
 platform: x86
 clone_depth: 50
@@ -11,8 +13,8 @@ init:
 
 install:
     - ps: Set-Service wuauserv -StartupType Manual
-    - cinst -y php --version=8.3
-    - cinst -y composer
+    - choco install -y php --version=8.3.0
+    - choco install -y composer
     - refreshenv
     - cd c:\tools\php83
     - copy php.ini-production php.ini /Y
