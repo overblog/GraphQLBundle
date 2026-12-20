@@ -18,6 +18,7 @@ services:
             - "@overblog_graphql.promise_adapter"
             - "@event_dispatcher"
             - "@overblog_graphql.default_field_resolver"
+            - '@Overblog\GraphQLBundle\Resolver\TypeResolver'
         calls:
             - ["setMaxQueryComplexity", ["%overblog_graphql.query_max_complexity%"]]
             - ["setMaxQueryDepth", ["%overblog_graphql.query_max_depth%"]]

@@ -6,6 +6,7 @@ namespace Overblog\GraphQLBundle\Resolver;
 
 use Symfony\Contracts\Service\ResetInterface;
 
+use function array_key_exists;
 use function array_keys;
 
 abstract class AbstractResolver implements FluentResolverInterface, ResetInterface
@@ -21,6 +22,7 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
 
         $this->solutionsFactory[$id] = $factory;
         $this->solutionOptions[$id] = $options;
+        unset($this->solutions[$id]);
 
         return $this;
     }
@@ -82,7 +84,7 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
             return null;
         }
 
-        if (isset($this->solutions[$id])) {
+        if (array_key_exists($id, $this->solutions)) {
             return $this->solutions[$id];
         }
 

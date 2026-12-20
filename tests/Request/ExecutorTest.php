@@ -11,6 +11,7 @@ use GraphQL\Type\Schema;
 use Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema;
 use Overblog\GraphQLBundle\Executor\Executor;
 use Overblog\GraphQLBundle\Request\Executor as RequestExecutor;
+use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -18,12 +19,12 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 
 final class ExecutorTest extends TestCase
 {
-    protected function getMockedExecutor(): RequestExecutor
+    protected function getMockedExecutor(?TypeResolver $typeResolver = null): RequestExecutor
     {
         /** @var EventDispatcher&MockObject $dispatcher */
         $dispatcher = $this->getMockBuilder(EventDispatcher::class)->onlyMethods(['dispatch'])->getMock();
 
-        return new RequestExecutor(new Executor(), new ReactPromiseAdapter(), $dispatcher);
+        return new RequestExecutor(new Executor(), new ReactPromiseAdapter(), $dispatcher, null, $typeResolver);
     }
 
     public function testGetSchemaNoSchemaFound(): void
@@ -42,6 +43,56 @@ final class ExecutorTest extends TestCase
         $executor->addSchema('schema2', new Schema([]));
 
         $this->assertSame($executor->getSchemasNames(), ['schema1', 'schema2']);
+    }
+
+    public function testGetSchemasNamesAreUniqueAfterSchemaBuild(): void
+    {
+        $executor = $this->getMockedExecutor();
+        $executor->addSchemaBuilder('default', fn () => $this->createExtensibleSchema());
+        $executor->addSchemaBuilder('other', fn () => $this->createExtensibleSchema());
+
+        $executor->getSchema('default');
+
+        $this->assertSame(['default', 'other'], $executor->getSchemasNames());
+    }
+
+    public function testGetSchemaDefaultAfterNonDefaultSchemaWasBuilt(): void
+    {
+        $executor = $this->getMockedExecutor();
+        $default = $this->createExtensibleSchema();
+        $other = $this->createExtensibleSchema();
+        $executor->addSchemaBuilder('default', fn () => $default);
+        $executor->addSchemaBuilder('other', fn () => $other);
+
+        $this->assertSame($other, $executor->getSchema('other'));
+        $this->assertSame($default, $executor->getSchema());
+    }
+
+    public function testGetSchemaFallsBackToBuilderDeclarationOrder(): void
+    {
+        $executor = $this->getMockedExecutor();
+        $first = $this->createExtensibleSchema();
+        $second = $this->createExtensibleSchema();
+        $executor->addSchemaBuilder('first', fn () => $first);
+        $executor->addSchemaBuilder('second', fn () => $second);
+
+        $this->assertSame($second, $executor->getSchema('second'));
+        $this->assertSame($first, $executor->getSchema());
+    }
+
+    public function testGetSchemaUpdatesTypeResolverSchemaName(): void
+    {
+        $typeResolver = new TypeResolver();
+        $executor = $this->getMockedExecutor($typeResolver);
+        $executor->addSchemaBuilder('first', fn () => $this->createExtensibleSchema());
+        $executor->addSchemaBuilder('second', fn () => $this->createExtensibleSchema());
+
+        $executor->getSchema('second');
+        $this->assertSame('second', $typeResolver->getCurrentSchemaName());
+
+        $typeResolver->setCurrentSchemaName('other');
+        $executor->getSchema('second');
+        $this->assertSame('second', $typeResolver->getCurrentSchemaName());
     }
 
     private function createExtensibleSchema(bool $resettable = false): ExtensibleSchema

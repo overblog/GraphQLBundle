@@ -697,7 +697,7 @@ abstract class MetadataParser implements PreParserInterface
             // No field metadata found
             if (null === $fieldMetadata) {
                 if (null !== $publicMetadata) {
-                    throw new InvalidArgumentException(sprintf('The metadatas %s defined on "%s" are only usable in addition of metadata %s', self::formatMetadata('Visible'), $reflector->getName(), self::formatMetadata('Field')));
+                    throw new InvalidArgumentException(sprintf('The metadatas %s defined on "%s" are only usable in addition of metadata %s', self::formatMetadata(Metadata\IsPublic::class), $reflector->getName(), self::formatMetadata('Field')));
                 }
 
                 continue;

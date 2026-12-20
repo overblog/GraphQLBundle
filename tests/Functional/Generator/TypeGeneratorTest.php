@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Tests\Functional\Generator;
 
+use Overblog\GraphQLBundle\Definition\ConfigProcessor\PublicFieldsFilterConfigProcessor;
 use Overblog\GraphQLBundle\Generator\Exception\GeneratorException;
 use Overblog\GraphQLBundle\Tests\Functional\App\Validator;
 use Overblog\GraphQLBundle\Tests\Functional\TestCase;
@@ -59,6 +60,47 @@ final class TypeGeneratorTest extends TestCase
                 true
             )['errors'][0]['message']
         );
+    }
+
+    public function testPublicFieldsAreRebuiltAfterReset(): void
+    {
+        $client = static::createClient(['test_case' => 'public']);
+        $client->disableReboot();
+
+        $client->setServerParameters([
+            'PHP_AUTH_USER' => self::USER_ADMIN,
+            'PHP_AUTH_PW' => self::DEFAULT_PASSWORD,
+        ]);
+        $client->request('GET', '/', ['query' => 'query { object { name privateData } }']);
+        /** @var array{data: array{object: array{name: string, privateData: string}}} $response */
+        $response = json_decode($client->getResponse()->getContent() ?: '', true);
+        $this->assertSame('ThisIsPrivate', $response['data']['object']['privateData']);
+
+        /** @var \Symfony\Contracts\Service\ResetInterface $resetter */
+        $resetter = static::getContainer()->get('services_resetter');
+        $resetter->reset();
+
+        $client->setServerParameters([
+            'PHP_AUTH_USER' => self::USER_RYAN,
+            'PHP_AUTH_PW' => self::DEFAULT_PASSWORD,
+        ]);
+        $client->request('GET', '/', ['query' => 'query { object { name privateData } }']);
+        /** @var array{errors: array{0: array{message: string}}} $response */
+        $response = json_decode($client->getResponse()->getContent() ?: '', true);
+        $this->assertSame(
+            'Cannot query field "privateData" on type "ObjectWithPrivateField".',
+            $response['errors'][0]['message']
+        );
+    }
+
+    public function testLiteralFalsePublicIsFiltered(): void
+    {
+        $fields = [
+            'hidden' => ['type' => 'String', 'public' => false],
+            'visible' => ['type' => 'String'],
+        ];
+
+        $this->assertSame(['visible' => ['type' => 'String']], PublicFieldsFilterConfigProcessor::filter($fields));
     }
 
     /**

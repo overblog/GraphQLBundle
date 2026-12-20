@@ -142,4 +142,34 @@ final class TypeResolverTest extends TestAbstractResolver
         $resolver->resolve('Baz');
         $this->assertGreaterThan(1, $callCount, 'After reset, the cache is cleared so factory is called again');
     }
+
+    public function testNullSolutionIsCached(): void
+    {
+        $callCount = 0;
+        $resolver = new TypeResolver();
+        $resolver->setIgnoreUnresolvableException(true);
+        $resolver->addSolution('Missing', function () use (&$callCount): ?ObjectType {
+            ++$callCount;
+
+            return null;
+        });
+
+        $this->assertNull($resolver->resolve('Missing'));
+        $this->assertNull($resolver->resolve('Missing'));
+        $this->assertSame(1, $callCount);
+    }
+
+    public function testAddingSolutionAfterLoadReplacesCachedSolution(): void
+    {
+        $first = new ObjectType(['name' => 'Type', 'fields' => []]);
+        $second = new ObjectType(['name' => 'Type', 'fields' => []]);
+        $resolver = new TypeResolver();
+        $resolver->addSolution('Type', fn () => $first);
+
+        $this->assertSame($first, $resolver->getSolution('Type'));
+
+        $resolver->addSolution('Type', fn () => $second);
+
+        $this->assertSame($second, $resolver->getSolution('Type'));
+    }
 }

@@ -73,6 +73,8 @@ fields with one line of yaml.
 the field is removed from the input type — it is hidden from introspection and rejected if a
 client tries to submit it.
 
+Visibility is evaluated when the type is built. In a long-running worker, set `resettable: true` on the schema when field visibility depends on request state, and keep at least one visible field per input type so schema validation does not reject an empty input type.
+
 ```yaml
 HeroInput:
     type: input-object

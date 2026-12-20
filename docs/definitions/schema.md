@@ -96,7 +96,7 @@ overblog_graphql:
                 resettable: true
 ```
 
-Non-resettable schemas (the default) are kept across resets, which preserves the build cost between requests.
+Non-resettable schemas (the default) are kept across resets, so the schema itself is not rebuilt between requests.
 
 ## Batching
 

@@ -684,7 +684,7 @@ abstract class TestMetadataParser extends TestCase
             $this->fail('#[IsPublic] on an Input field without #[Field] should raise an exception');
         } catch (Exception $e) {
             $this->assertInstanceOf(InvalidArgumentException::class, $e);
-            $this->assertMatchesRegularExpression('/The metadatas '.$this->formatMetadata('Visible').' defined on "field"/', $e->getPrevious()->getMessage());
+            $this->assertMatchesRegularExpression('/The metadatas '.$this->formatMetadata('IsPublic').' defined on "field"/', $e->getPrevious()->getMessage());
         }
     }
 

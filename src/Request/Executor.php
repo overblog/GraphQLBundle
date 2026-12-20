@@ -19,6 +19,7 @@ use Overblog\GraphQLBundle\Event\ExecutorArgumentsEvent;
 use Overblog\GraphQLBundle\Event\ExecutorContextEvent;
 use Overblog\GraphQLBundle\Event\ExecutorResultEvent;
 use Overblog\GraphQLBundle\Executor\ExecutorInterface;
+use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use RuntimeException;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -47,17 +48,20 @@ class Executor implements ResetInterface
      * @var callable|null
      */
     private $defaultFieldResolver;
+    private ?TypeResolver $typeResolver;
 
     public function __construct(
         ExecutorInterface $executor,
         PromiseAdapter $promiseAdapter,
         EventDispatcherInterface $dispatcher,
-        ?callable $defaultFieldResolver = null
+        ?callable $defaultFieldResolver = null,
+        ?TypeResolver $typeResolver = null
     ) {
         $this->executor = $executor;
         $this->promiseAdapter = $promiseAdapter;
         $this->dispatcher = $dispatcher;
         $this->defaultFieldResolver = $defaultFieldResolver;
+        $this->typeResolver = $typeResolver;
     }
 
     public function setExecutor(ExecutorInterface $executor): self
@@ -88,11 +92,9 @@ class Executor implements ResetInterface
         }
 
         if (null === $name) {
-            $name = isset($this->schemas['default']) ? 'default' : array_key_first($this->schemas);
-        }
-
-        if (null === $name) {
-            $name = isset($this->schemaBuilders['default']) ? 'default' : array_key_first($this->schemaBuilders);
+            $name = isset($this->schemas['default']) || isset($this->schemaBuilders['default'])
+                ? 'default'
+                : array_key_first($this->schemaBuilders + $this->schemas);
         }
 
         if (isset($this->schemas[$name])) {
@@ -105,12 +107,16 @@ class Executor implements ResetInterface
             throw new NotFoundHttpException(sprintf('Could not find "%s" schema.', $name));
         }
 
+        if (null !== $this->typeResolver) {
+            $this->typeResolver->setCurrentSchemaName((string) $name);
+        }
+
         return $schema;
     }
 
     public function getSchemasNames(): array
     {
-        return array_merge(array_keys($this->schemaBuilders), array_keys($this->schemas));
+        return array_keys($this->schemaBuilders + $this->schemas);
     }
 
     public function setMaxQueryDepth(int $maxQueryDepth): void
@@ -211,7 +217,6 @@ class Executor implements ResetInterface
 
     public function reset(): void
     {
-        // Remove only ExtensibleSchema and isResettable
         $this->schemas = array_filter(
             $this->schemas,
             fn (Schema $schema) => $schema instanceof ExtensibleSchema && !$schema->isResettable()
