@@ -13,23 +13,32 @@ use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\DisableIntrospection;
 use GraphQL\Validator\Rules\QueryComplexity;
 use GraphQL\Validator\Rules\QueryDepth;
+use Overblog\GraphQLBundle\Definition\Type\ExtensibleSchema;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\ExecutorArgumentsEvent;
 use Overblog\GraphQLBundle\Event\ExecutorContextEvent;
 use Overblog\GraphQLBundle\Event\ExecutorResultEvent;
 use Overblog\GraphQLBundle\Executor\ExecutorInterface;
+use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use RuntimeException;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Contracts\Service\ResetInterface;
 
 use function array_keys;
-use function is_callable;
 use function sprintf;
 
-class Executor
+class Executor implements ResetInterface
 {
     public const PROMISE_ADAPTER_SERVICE_ID = 'overblog_graphql.promise_adapter';
 
+    /**
+     * @var array<Closure>
+     */
+    private array $schemaBuilders = [];
+    /**
+     * @var array<Schema>
+     */
     private array $schemas = [];
     private EventDispatcherInterface $dispatcher;
     private PromiseAdapter $promiseAdapter;
@@ -39,17 +48,20 @@ class Executor
      * @var callable|null
      */
     private $defaultFieldResolver;
+    private ?TypeResolver $typeResolver;
 
     public function __construct(
         ExecutorInterface $executor,
         PromiseAdapter $promiseAdapter,
         EventDispatcherInterface $dispatcher,
-        ?callable $defaultFieldResolver = null
+        ?callable $defaultFieldResolver = null,
+        ?TypeResolver $typeResolver = null
     ) {
         $this->executor = $executor;
         $this->promiseAdapter = $promiseAdapter;
         $this->dispatcher = $dispatcher;
         $this->defaultFieldResolver = $defaultFieldResolver;
+        $this->typeResolver = $typeResolver;
     }
 
     public function setExecutor(ExecutorInterface $executor): self
@@ -61,7 +73,7 @@ class Executor
 
     public function addSchemaBuilder(string $name, Closure $builder): self
     {
-        $this->schemas[$name] = $builder;
+        $this->schemaBuilders[$name] = $builder;
 
         return $this;
     }
@@ -75,22 +87,28 @@ class Executor
 
     public function getSchema(?string $name = null): Schema
     {
-        if (empty($this->schemas)) {
+        if (empty($this->schemaBuilders) && empty($this->schemas)) {
             throw new RuntimeException('At least one schema should be declared.');
         }
 
         if (null === $name) {
-            $name = isset($this->schemas['default']) ? 'default' : array_key_first($this->schemas);
+            $name = isset($this->schemas['default']) || isset($this->schemaBuilders['default'])
+                ? 'default'
+                : array_key_first($this->schemaBuilders + $this->schemas);
         }
 
-        if (!isset($this->schemas[$name])) {
+        if (isset($this->schemas[$name])) {
+            $schema = $this->schemas[$name];
+        } elseif (isset($this->schemaBuilders[$name])) {
+            $schema = call_user_func($this->schemaBuilders[$name]);
+
+            $this->addSchema((string) $name, $schema);
+        } else {
             throw new NotFoundHttpException(sprintf('Could not find "%s" schema.', $name));
         }
 
-        $schema = $this->schemas[$name];
-        if (is_callable($schema)) {
-            $schema = $schema();
-            $this->addSchema((string) $name, $schema);
+        if (null !== $this->typeResolver) {
+            $this->typeResolver->setCurrentSchemaName((string) $name);
         }
 
         return $schema;
@@ -98,7 +116,7 @@ class Executor
 
     public function getSchemasNames(): array
     {
-        return array_keys($this->schemas);
+        return array_keys($this->schemaBuilders + $this->schemas);
     }
 
     public function setMaxQueryDepth(int $maxQueryDepth): void
@@ -199,6 +217,9 @@ class Executor
 
     public function reset(): void
     {
-        $this->schemas = [];
+        $this->schemas = array_filter(
+            $this->schemas,
+            fn (Schema $schema) => $schema instanceof ExtensibleSchema && !$schema->isResettable()
+        );
     }
 }
