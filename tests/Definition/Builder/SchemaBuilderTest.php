@@ -68,6 +68,25 @@ final class SchemaBuilderTest extends TestCase
         $this->assertFalse($schemaAfter->isResettable());
     }
 
+    public function testTheTypesOfAKeptSchemaSurviveAReset(): void
+    {
+        $typeResolver = new TypeResolver();
+        $typeResolver->addSolution(
+            'RootQuery',
+            fn () => new ObjectType(['name' => 'RootQuery', 'fields' => ['id' => Type::string()]])
+        );
+        $builder = new SchemaBuilder($typeResolver);
+        $schema = $builder->getBuilder('stable', 'RootQuery')();
+
+        // what a long-running runtime does between two requests
+        $builder->reset();
+        $typeResolver->reset();
+
+        $this->assertSame($schema, $builder->getBuilder('stable', 'RootQuery')());
+        $typeResolver->setCurrentSchemaName('stable');
+        $this->assertSame($schema->getQueryType(), $typeResolver->resolve('RootQuery'));
+    }
+
     public function testCreateSetsResettableFlag(): void
     {
         $builder = $this->createSchemaBuilder();
