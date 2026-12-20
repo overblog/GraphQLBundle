@@ -165,6 +165,63 @@ final class GraphControllerTest extends TestCase
         $client->request('GET', '/', ['query' => $query, 'variables' => '"firstFriends": 2}']);
     }
 
+    public function testEndpointActionRejectsMutationOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }']);
+
+        $response = $client->getResponse();
+        $this->assertSame(405, $response->getStatusCode());
+        $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Allow'));
+    }
+
+    public function testEndpointActionRejectsSubscriptionOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'subscription { simpleSubscription }']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testEndpointActionDoesNotRejectInvalidQueryOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'mutation {']);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertArrayHasKey('errors', $result);
+    }
+
+    public function testEndpointActionRejectsMutationOverGetSelectedByOperationName(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $query = 'query Q { __typename } mutation M { simpleMutation(input: {clientMutationId: "1"}) { result } }';
+        $client->request('GET', '/', ['query' => $query, 'operationName' => 'M']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testEndpointActionAcceptsMutationOverPost(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('POST', '/', ['query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }'], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertSame(['data' => ['simpleMutation' => ['result' => 1]]], $result);
+    }
+
+    public function testBatchEndpointActionRejectsMutationOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $content = json_encode([
+            ['id' => 'query', 'query' => 'query { __typename }'],
+            ['id' => 'mutation', 'query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }'],
+        ]) ?: null;
+        $client->request('GET', '/batch', [], [], ['CONTENT_TYPE' => 'application/json'], $content);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
     public function testEndpointActionPreservesFloats(): void
     {
         $client = static::createClient(['test_case' => 'preserveFloats']);

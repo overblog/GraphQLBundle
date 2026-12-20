@@ -245,7 +245,8 @@ final class TypeGeneratorTest extends TestCase
         $response = static::query(
             $query,
             self::USER_RYAN,
-            'conflictingValidatorNamespaces'
+            'conflictingValidatorNamespaces',
+            method: 'POST'
         )->getResponse()->getContent();
 
         $this->assertEquals('{"data":{"conflictingValidatorNamespaces":true}}', $response);
