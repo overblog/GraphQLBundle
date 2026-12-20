@@ -103,6 +103,82 @@ final class TypeGeneratorTest extends TestCase
         $this->assertSame(['visible' => ['type' => 'String']], PublicFieldsFilterConfigProcessor::filter($fields));
     }
 
+    public function testPublicBooleanControl(): void
+    {
+        $expected = [
+            'data' => [
+                'object' => [
+                    'name' => 'His name',
+                    'privateData' => 'ThisIsPrivate',
+                    'visible' => 'VISIBLE-VALUE',
+                ],
+            ],
+        ];
+
+        $this->assertResponse('query { object { name privateData visible } }', $expected, self::USER_ADMIN, 'public');
+
+        $this->assertSame(
+            'Cannot query field "hidden" on type "ObjectWithPrivateField".',
+            json_decode( // @phpstan-ignore-next-line
+                static::query(
+                    'query { object { hidden } }',
+                    self::USER_ADMIN,
+                    'public'
+                )->getResponse()->getContent() ?: '',
+                true
+            )['errors'][0]['message']
+        );
+
+        $expectedIntrospection = [
+            'data' => [
+                '__type' => [
+                    'fields' => [
+                        ['name' => 'name'],
+                        ['name' => 'privateData'],
+                        ['name' => 'visible'],
+                    ],
+                ],
+            ],
+        ];
+
+        $this->assertResponse(
+            'query { __type(name: "ObjectWithPrivateField") { fields { name } } }',
+            $expectedIntrospection,
+            self::USER_ADMIN,
+            'public'
+        );
+    }
+
+    public function testFieldsDefaultPublicBooleanControl(): void
+    {
+        $this->assertSame(
+            'Cannot query field "hidden" on type "ObjectWithDefaultHiddenFields".',
+            json_decode( // @phpstan-ignore-next-line
+                static::query(
+                    'query { objectWithDefaultHiddenFields { hidden } }',
+                    self::USER_RYAN,
+                    'public'
+                )->getResponse()->getContent() ?: '',
+                true
+            )['errors'][0]['message']
+        );
+
+        $expected = [
+            'data' => [
+                'objectWithDefaultHiddenFields' => [
+                    'visible' => 'VISIBLE-VALUE',
+                ],
+            ],
+        ];
+
+        $this->assertResponse(
+            'query { objectWithDefaultHiddenFields { visible } }',
+            $expected,
+            self::ANONYMOUS_USER,
+            'public'
+        );
+    }
+
     /**
      * Defining the `cascade` validation option on scalar types
      * should throw an exception.
