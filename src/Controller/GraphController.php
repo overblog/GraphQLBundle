@@ -66,7 +66,7 @@ final class GraphController
             $response = new JsonResponse([], 200);
         } else {
             if (!in_array($request->getMethod(), ['POST', 'GET'])) {
-                $response = new JsonResponse('', 405);
+                $response = new JsonResponse('', 405, ['Allow' => 'OPTIONS, GET, POST']);
             } else {
                 try {
                     $payload = $this->processQuery($request, $schemaName, $batched);
@@ -74,7 +74,7 @@ final class GraphController
                     $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
                     $response->setData($payload);
                 } catch (MethodNotAllowedHttpException $exception) {
-                    $response = new JsonResponse($exception->getMessage(), 405, $exception->getHeaders());
+                    $response = new JsonResponse(['errors' => [['message' => $exception->getMessage()]]], 405, $exception->getHeaders());
                 }
             }
         }

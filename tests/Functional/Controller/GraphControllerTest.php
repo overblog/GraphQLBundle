@@ -173,6 +173,7 @@ final class GraphControllerTest extends TestCase
         $response = $client->getResponse();
         $this->assertSame(405, $response->getStatusCode());
         $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Allow'));
+        $this->assertSame(['errors' => [['message' => 'Can only perform a mutation operation from a POST request.']]], self::decodeResponse($response));
     }
 
     public function testEndpointActionRejectsSubscriptionOverGet(): void
@@ -220,6 +221,18 @@ final class GraphControllerTest extends TestCase
         $client->request('GET', '/batch', [], [], ['CONTENT_TYPE' => 'application/json'], $content);
 
         $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testBatchEndpointActionAcceptsQueriesOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'connection']);
+        $content = json_encode([
+            ['id' => 'query', 'query' => 'query { __typename }'],
+        ]) ?: null;
+        $client->request('GET', '/batch', [], [], ['CONTENT_TYPE' => 'application/json'], $content);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertSame([['id' => 'query', 'payload' => ['data' => ['__typename' => 'Query']]]], $result);
     }
 
     public function testEndpointActionPreservesFloats(): void
@@ -353,7 +366,18 @@ final class GraphControllerTest extends TestCase
         $client = static::createClient(['test_case' => 'connection']);
         $this->disableCatchExceptions($client);
         $client->request('PUT', '/', [], [], ['HTTP_Origin' => 'http://example.com']);
-        $this->assertSame(405, $client->getResponse()->getStatusCode());
+        $response = $client->getResponse();
+        $this->assertSame(405, $response->getStatusCode());
+        $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Allow'));
+    }
+
+    public function testUnAuthorizedMethodWithCORS(): void
+    {
+        $client = static::createClient(['test_case' => 'connectionWithCORS']);
+        $this->disableCatchExceptions($client);
+        $client->request('PUT', '/', [], [], ['HTTP_Origin' => 'http://example.com']);
+
+        $this->assertCORSHeadersExists($client, 405);
     }
 
     public function testPreflightedRequestWhenEnabled(): void
