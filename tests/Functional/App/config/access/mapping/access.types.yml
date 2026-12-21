@@ -54,6 +54,28 @@ User:
                 access: "@=object != 2"
                 type: '[Int]'
                 resolve: [1, 2, 3]
+            isEnabledForObject:
+                access: "@=query('promise', args.hasAccess, object)"
+                args:
+                    hasAccess: {type: Boolean!}
+                type: Boolean
+                resolve: true
+            friendsAsync:
+                access: "@=query('promise', object == 1, object)"
+                type: friendConnection
+                argsBuilder: "Relay::Connection"
+                resolve: '@=query("friends", value, args)'
+            friendsAsArrayAsync:
+                access: "@=query('promise', object != 2, object)"
+                type: '[Int]'
+                resolve: [1, 2, 3]
+            friendsAsKeyedArrayAsync:
+                access: "@=query('promise', object != 2, object)"
+                type: '[Int]'
+                resolve:
+                    first: 1
+                    second: 2
+                    third: 3
             forbidden:
                 access: false
                 type: String!

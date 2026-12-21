@@ -13,6 +13,7 @@ use Overblog\GraphQLBundle\Generator\TypeGenerator;
 use Overblog\GraphQLBundle\Generator\TypeGeneratorOptions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final class TypeGeneratorTest extends TestCase
@@ -48,6 +49,28 @@ final class TypeGeneratorTest extends TestCase
         $options = new TypeGeneratorOptions('App', null);
 
         (new TypeGenerator([], $typeBuilder, $eventDispatcher, $options))->compile(TypeGenerator::MODE_DRY_RUN);
+    }
+
+    public function testLoadClassMapDoesNotNeedAGeneratorInstance(): void
+    {
+        $dir = sys_get_temp_dir().'/ogb-class-map-'.bin2hex(random_bytes(6));
+        $class = 'OgbClassMap'.bin2hex(random_bytes(6));
+        mkdir($dir);
+        file_put_contents($dir.'/Loaded.php', "<?php\nnamespace Overblog\\GraphQLBundle\\Tests\\Generated;\nfinal class $class {}\n");
+        file_put_contents($dir.'/__classes.map', "<?php\nreturn ['Overblog\\\\GraphQLBundle\\\\Tests\\\\Generated\\\\$class' => __DIR__.'/Loaded.php'];");
+
+        try {
+            $this->assertFalse(class_exists('Overblog\\GraphQLBundle\\Tests\\Generated\\'.$class));
+
+            TypeGenerator::loadClassMap($dir.'/__classes.map', true);
+
+            $this->assertTrue(class_exists('Overblog\\GraphQLBundle\\Tests\\Generated\\'.$class));
+
+            // a missing map is not an error: nothing was generated yet
+            TypeGenerator::loadClassMap($dir.'/missing.map', true);
+        } finally {
+            (new Filesystem())->remove($dir);
+        }
     }
 
     public static function getPermissionsProvider(): Generator

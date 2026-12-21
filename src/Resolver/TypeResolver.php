@@ -9,12 +9,21 @@ use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\TypeLoadedEvent;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
+use function array_keys;
 use function sprintf;
 
 class TypeResolver extends AbstractResolver
 {
+    /**
+     * @var array<string, array<array-key, Type|null>> schema name ("" without one) => alias => type
+     */
     private array $cache = [];
     private ?string $currentSchemaName = null;
+
+    /**
+     * @var array<string, bool> schema name => whether the schema is built again after a reset
+     */
+    private array $resettableSchemas = [];
     private EventDispatcherInterface $dispatcher;
     private bool $ignoreUnresolvableException = false;
 
@@ -31,6 +40,15 @@ class TypeResolver extends AbstractResolver
     public function getCurrentSchemaName(): ?string
     {
         return $this->currentSchemaName;
+    }
+
+    /**
+     * Whether a schema is built again after a reset. One that is not keeps its types too: it holds them, and
+     * graphql-php only accepts the instance it knows for a type name.
+     */
+    public function setSchemaResettable(string $schemaName, bool $resettable): void
+    {
+        $this->resettableSchemas[$schemaName] = $resettable;
     }
 
     public function setIgnoreUnresolvableException(bool $ignoreUnresolvableException): void
@@ -58,15 +76,17 @@ class TypeResolver extends AbstractResolver
             return null;
         }
 
-        if (!isset($this->cache[$alias])) {
+        $schemaName = $this->currentSchemaName ?? '';
+
+        if (!isset($this->cache[$schemaName][$alias])) {
             $type = $this->baseType($alias);
-            $this->cache[$alias] = $type;
+            $this->cache[$schemaName][$alias] = $type;
             if (isset($type->name) && $type->name !== $alias) {
-                $this->cache[$type->name] = $type;
+                $this->cache[$schemaName][$type->name] = $type;
             }
         }
 
-        return $this->cache[$alias];
+        return $this->cache[$schemaName][$alias];
     }
 
     private function baseType(string $alias): ?Type
@@ -85,7 +105,13 @@ class TypeResolver extends AbstractResolver
     {
         parent::reset();
 
-        $this->cache = [];
+        // A schema kept over the reset (not resettable) keeps the types it got, every other one gets types built
+        // again for the next request.
+        foreach (array_keys($this->cache) as $schemaName) {
+            if ($this->resettableSchemas[$schemaName] ?? true) {
+                unset($this->cache[$schemaName]);
+            }
+        }
     }
 
     protected function supportedSolutionClass(): ?string
