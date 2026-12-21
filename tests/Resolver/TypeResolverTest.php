@@ -109,6 +109,26 @@ final class TypeResolverTest extends TestAbstractResolver
         $this->assertInstanceOf(ObjectType::class, $second);
     }
 
+    public function testASchemaKeptOverAResetKeepsItsTypes(): void
+    {
+        $resolver = new TypeResolver();
+        $resolver->addSolution('Foo', fn () => new ObjectType(['name' => 'Foo', 'fields' => []]));
+        $resolver->setSchemaResettable('kept', false);
+        $resolver->setSchemaResettable('rebuilt', true);
+
+        $resolver->setCurrentSchemaName('kept');
+        $kept = $resolver->resolve('Foo');
+        $resolver->setCurrentSchemaName('rebuilt');
+        $this->assertSame($kept, $resolver->resolve('Foo'), 'one instance per type until a reset, as before');
+
+        $resolver->reset();
+
+        $resolver->setCurrentSchemaName('rebuilt');
+        $this->assertNotSame($kept, $resolver->resolve('Foo'), 'a resettable schema gets a new type');
+        $resolver->setCurrentSchemaName('kept');
+        $this->assertSame($kept, $resolver->resolve('Foo'), 'a kept schema gets the type it holds');
+    }
+
     public function testAfterResetCanStillResolve(): void
     {
         $resolver = new TypeResolver();

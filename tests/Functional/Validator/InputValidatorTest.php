@@ -225,7 +225,7 @@ final class InputValidatorTest extends TestCase
         ';
 
         /** @var string $jsonString */
-        $jsonString = $this->query($query, 'Ryan', 'validator')->getResponse()->getContent();
+        $jsonString = $this->query($query, 'Ryan', 'validator', method: 'POST')->getResponse()->getContent();
 
         $response = json_decode($jsonString, true);
 
