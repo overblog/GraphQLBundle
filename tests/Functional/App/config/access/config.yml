@@ -4,6 +4,8 @@ imports:
     - { resource: ../mutation/services.yml }
 
 overblog_graphql:
+    services:
+        promise_adapter: "overblog_graphql.react.promise_adapter"
     definitions:
         use_classloader_listener: false
         class_namespace: "Overblog\\GraphQLBundle\\Access\\__DEFINITIONS__"

@@ -123,13 +123,18 @@ final class OverblogGraphQLExtension extends Extension
     private function setClassLoaderListener(array $config, ContainerBuilder $container): void
     {
         $container->setParameter($this->getAlias().'.use_classloader_listener', $config['definitions']['use_classloader_listener']);
+        // Same location as TypeGenerator::getClassesMap(); null disables class map loading on kernel boot.
+        $classMapFile = $config['definitions']['use_classloader_listener']
+            ? ($config['definitions']['cache_dir'] ?? '%kernel.cache_dir%/overblog/graphql-bundle/__definitions__').'/__classes.map'
+            : null;
+        $container->setParameter($this->getAlias().'.classes_map_file', $classMapFile);
         if ($config['definitions']['use_classloader_listener']) {
             $definition = $container->register(
                 $this->getAlias().'.event_listener.classloader_listener',
                 ClassLoaderListener::class
             );
             $definition->setPublic(true);
-            $definition->setArguments([new Reference($this->getAlias().'.cache_compiler')]);
+            $definition->setArguments([null, $classMapFile]);
             $definition->addTag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'load', 'priority' => 255]);
             $definition->addTag('kernel.event_listener', ['event' => 'console.command', 'method' => 'load', 'priority' => 255]);
         }

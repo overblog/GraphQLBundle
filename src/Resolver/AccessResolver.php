@@ -14,6 +14,7 @@ use Overblog\GraphQLBundle\Error\UserWarning;
 use Overblog\GraphQLBundle\Relay\Connection\Output\Connection;
 
 use function call_user_func_array;
+use function count;
 use function is_iterable;
 
 final class AccessResolver
@@ -76,7 +77,7 @@ final class AccessResolver
     /**
      * @param iterable|object|Connection $result
      *
-     * @return Connection|iterable
+     * @return Promise|Connection|iterable|object
      */
     private function processFilter($result, callable $accessChecker, array $resolveArgs)
     {
@@ -84,18 +85,103 @@ final class AccessResolver
         $resolveInfo = $resolveArgs[3];
 
         if (is_iterable($result) && $resolveInfo->returnType instanceof ListOfType) {
-            foreach ($result as $i => $object) {
-                $result[$i] = $this->hasAccess($accessChecker, $resolveArgs, $object) ? $object : null; // @phpstan-ignore-line
-            }
-        } elseif ($result instanceof Connection) {
-            foreach ($result->getEdges() as $edge) {
-                $edge->setNode($this->hasAccess($accessChecker, $resolveArgs, $edge->getNode()) ? $edge->getNode() : null);
-            }
-        } elseif (!$this->hasAccess($accessChecker, $resolveArgs, $result)) {
+            return $this->filterList($result, $accessChecker, $resolveArgs);
+        }
+
+        if ($result instanceof Connection) {
+            return $this->filterConnection($result, $accessChecker, $resolveArgs);
+        }
+
+        $accessOrPromise = $this->hasAccess($accessChecker, $resolveArgs, $result);
+
+        if ($this->isThenable($accessOrPromise)) {
+            return $this->createPromise($accessOrPromise, static function ($hasAccess) use ($result) {
+                if (!$hasAccess) {
+                    throw new UserWarning('Access denied to this field.');
+                }
+
+                return $result;
+            });
+        }
+
+        if (!$accessOrPromise) {
             throw new UserWarning('Access denied to this field.');
         }
 
-        return $result; // @phpstan-ignore-line
+        return $result;
+    }
+
+    /**
+     * @param iterable<int|string, mixed> $result
+     *
+     * @return iterable<int|string, mixed>|Promise
+     */
+    private function filterList(iterable $result, callable $accessChecker, array $resolveArgs)
+    {
+        $keys = [];
+        $objects = [];
+        $accesses = [];
+        $hasPromise = false;
+
+        foreach ($result as $key => $object) {
+            $keys[] = $key;
+            $objects[] = $object;
+            $accessOrPromise = $this->hasAccess($accessChecker, $resolveArgs, $object);
+            if ($this->isThenable($accessOrPromise)) {
+                $hasPromise = true;
+                $accessOrPromise = $this->createPromise($accessOrPromise);
+            }
+            $accesses[] = $accessOrPromise;
+        }
+
+        $apply = static function (array $accesses) use ($result, $keys, $objects) {
+            foreach ($accesses as $position => $hasAccess) {
+                $result[$keys[$position]] = $hasAccess ? $objects[$position] : null; // @phpstan-ignore-line
+            }
+
+            return $result;
+        };
+
+        if (!$hasPromise) {
+            return $apply($accesses);
+        }
+
+        return $this->createPromise($this->promiseAdapter->all($accesses), $apply);
+    }
+
+    private function filterConnection(Connection $result, callable $accessChecker, array $resolveArgs): Connection|Promise
+    {
+        $edges = [];
+        $nodes = [];
+        $accesses = [];
+        $hasPromise = false;
+
+        foreach ($result->getEdges() as $edge) {
+            $index = count($edges);
+            $node = $edge->getNode();
+            $edges[$index] = $edge;
+            $nodes[$index] = $node;
+            $accessOrPromise = $this->hasAccess($accessChecker, $resolveArgs, $node);
+            if ($this->isThenable($accessOrPromise)) {
+                $hasPromise = true;
+                $accessOrPromise = $this->createPromise($accessOrPromise);
+            }
+            $accesses[$index] = $accessOrPromise;
+        }
+
+        $apply = static function (array $accesses) use ($result, $edges, $nodes): Connection {
+            foreach ($edges as $index => $edge) {
+                $edge->setNode($accesses[$index] ? $nodes[$index] : null);
+            }
+
+            return $result;
+        };
+
+        if (!$hasPromise) {
+            return $apply($accesses);
+        }
+
+        return $this->createPromise($this->promiseAdapter->all($accesses), $apply);
     }
 
     /**

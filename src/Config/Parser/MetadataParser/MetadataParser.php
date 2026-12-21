@@ -39,7 +39,9 @@ use function current;
 use function file_get_contents;
 use function implode;
 use function in_array;
+use function is_numeric;
 use function is_string;
+use function ksort;
 use function preg_match;
 use function sprintf;
 use function str_replace;
@@ -58,6 +60,23 @@ abstract class MetadataParser implements PreParserInterface
     private static array $typeGuessers = [];
     private static array $providers = [];
     private static array $reflections = [];
+
+    /**
+     * Metadata already read, per parser and reflector. Reading them is not free: every attribute is
+     * instantiated again on each call. Only class level metadata and the methods of providers are
+     * kept, as those are the ones asked for repeatedly.
+     *
+     * @var array<class-string, array<string, object[]>>
+     */
+    private static array $metadatas = [];
+
+    /**
+     * Provider methods exposing a query or a mutation, per parser, grouped by the types they can
+     * contribute fields to.
+     *
+     * @var array<class-string, array{methods: array<int, array<int, array{0: ReflectionMethod, 1: object, 2: array|null}>>, targets: array<string, array<int, true>>, defaults: array<int, true>, always: array<int, true>}>
+     */
+    private static array $providersIndex = [];
 
     private const GQL_SCALAR = 'scalar';
     private const GQL_ENUM = 'enum';
@@ -108,6 +127,11 @@ abstract class MetadataParser implements PreParserInterface
         }
 
         $container->setParameter('overblog_graphql_types.interfaces_map', $value);
+
+        // Parsing is over: release what was only kept to speed it up.
+        self::$reflections = [];
+        self::$metadatas = [];
+        self::$providersIndex = [];
     }
 
     /**
@@ -123,6 +147,8 @@ abstract class MetadataParser implements PreParserInterface
         ];
         self::$providers = [];
         self::$reflections = [];
+        self::$metadatas = [];
+        self::$providersIndex = [];
     }
 
     /**
@@ -144,7 +170,7 @@ abstract class MetadataParser implements PreParserInterface
             /** @phpstan-ignore-next-line */
             $reflectionClass = self::getClassReflection($className);
 
-            foreach (static::getMetadatas($reflectionClass) as $classMetadata) {
+            foreach (self::getCachedMetadatas($reflectionClass) as $classMetadata) {
                 if ($classMetadata instanceof Meta) {
                     $gqlTypes = self::classMetadatasToGQLConfiguration(
                         $reflectionClass,
@@ -259,6 +285,7 @@ abstract class MetadataParser implements PreParserInterface
             case $classMetadata instanceof Metadata\Provider:
                 if ($preProcess) {
                     self::$providers[] = ['reflectionClass' => $reflectionClass, 'metadata' => $classMetadata];
+                    self::$providersIndex = [];
                 }
 
                 return [];
@@ -351,7 +378,7 @@ abstract class MetadataParser implements PreParserInterface
     private static function graphQLTypeConfigFromAnnotation(ReflectionClass $reflectionClass, Metadata\Type $typeAnnotation, string $currentValue): array
     {
         $typeConfiguration = [];
-        $metadatas = static::getMetadatas($reflectionClass);
+        $metadatas = self::getCachedMetadatas($reflectionClass);
 
         $fieldsFromProperties = self::getGraphQLTypeFieldsFromAnnotations($reflectionClass, self::getClassProperties($reflectionClass), Metadata\Field::class, $currentValue);
         $fieldsFromMethods = self::getGraphQLTypeFieldsFromAnnotations($reflectionClass, $reflectionClass->getMethods(), Metadata\Field::class, $currentValue);
@@ -416,7 +443,7 @@ abstract class MetadataParser implements PreParserInterface
         $fieldsFromMethods = self::getGraphQLTypeFieldsFromAnnotations($reflectionClass, $reflectionClass->getMethods());
 
         $interfaceConfiguration['fields'] = array_merge($fieldsFromProperties, $fieldsFromMethods);
-        $interfaceConfiguration = self::getDescriptionConfiguration(static::getMetadatas($reflectionClass)) + $interfaceConfiguration;
+        $interfaceConfiguration = self::getDescriptionConfiguration(self::getCachedMetadatas($reflectionClass)) + $interfaceConfiguration;
 
         if (isset($interfaceAnnotation->resolveType)) {
             $interfaceConfiguration['resolveType'] = self::formatExpression($interfaceAnnotation->resolveType);
@@ -437,7 +464,7 @@ abstract class MetadataParser implements PreParserInterface
     {
         $inputConfiguration = array_merge([
             'fields' => self::getGraphQLInputFieldsFromMetadatas($reflectionClass, self::getClassProperties($reflectionClass)),
-        ], self::getDescriptionConfiguration(static::getMetadatas($reflectionClass), true));
+        ], self::getDescriptionConfiguration(self::getCachedMetadatas($reflectionClass), true));
 
         return ['type' => $inputAnnotation->isRelay ? 'relay-mutation-input' : 'input-object', 'config' => $inputConfiguration];
     }
@@ -461,7 +488,7 @@ abstract class MetadataParser implements PreParserInterface
             ];
         }
 
-        $scalarConfiguration = self::getDescriptionConfiguration(static::getMetadatas($reflectionClass)) + $scalarConfiguration;
+        $scalarConfiguration = self::getDescriptionConfiguration(self::getCachedMetadatas($reflectionClass)) + $scalarConfiguration;
 
         return ['type' => 'custom-scalar', 'config' => $scalarConfiguration];
     }
@@ -473,7 +500,7 @@ abstract class MetadataParser implements PreParserInterface
      */
     private static function enumMetadataToGQLConfiguration(ReflectionClass $reflectionClass, Metadata\Enum $enumMetadata): array
     {
-        $metadatas = static::getMetadatas($reflectionClass);
+        $metadatas = self::getCachedMetadatas($reflectionClass);
         $enumValues = self::getMetadataMatching($metadatas, Metadata\EnumValue::class);
         $isPhpEnum = PHP_VERSION_ID >= 80100 && $reflectionClass->isEnum();
         $values = [];
@@ -499,7 +526,7 @@ abstract class MetadataParser implements PreParserInterface
         }
 
         $enumConfiguration = ['values' => $values];
-        $enumConfiguration = self::getDescriptionConfiguration(static::getMetadatas($reflectionClass)) + $enumConfiguration;
+        $enumConfiguration = self::getDescriptionConfiguration(self::getCachedMetadatas($reflectionClass)) + $enumConfiguration;
         if ($isPhpEnum) {
             $enumConfiguration['enumClass'] = $reflectionClass->getName();
         }
@@ -532,7 +559,7 @@ abstract class MetadataParser implements PreParserInterface
             $unionConfiguration['types'] = $types;
         }
 
-        $unionConfiguration = self::getDescriptionConfiguration(static::getMetadatas($reflectionClass)) + $unionConfiguration;
+        $unionConfiguration = self::getDescriptionConfiguration(self::getCachedMetadatas($reflectionClass)) + $unionConfiguration;
 
         if (isset($unionMetadata->resolveType)) {
             $unionConfiguration['resolveType'] = self::formatExpression($unionMetadata->resolveType);
@@ -563,7 +590,7 @@ abstract class MetadataParser implements PreParserInterface
     private static function getTypeFieldConfigurationFromReflector(ReflectionClass $reflectionClass, Reflector $reflector, string $fieldMetadataName, string $currentValue = 'value'): array
     {
         /** @var ReflectionProperty|ReflectionMethod $reflector */
-        $metadatas = static::getMetadatas($reflector);
+        $metadatas = self::getCachedMetadatas($reflector);
 
         $fieldMetadata = self::getFirstMetadataMatching($metadatas, $fieldMetadataName);
         $accessMetadata = self::getFirstMetadataMatching($metadatas, Metadata\Access::class);
@@ -777,35 +804,31 @@ abstract class MetadataParser implements PreParserInterface
      */
     private static function getGraphQLFieldsFromProviders(ReflectionClass $reflectionClass, string $expectedMetadata, string $targetType, bool $isDefaultTarget = false): array
     {
+        $index = self::getProvidersIndex();
+
+        // Only the providers that can contribute to this type are visited, in registration order.
+        $candidates = ($index['targets'][$targetType] ?? []) + $index['always'];
+        if ($isDefaultTarget) {
+            $candidates += $index['defaults'];
+        }
+        if ([] === $candidates) {
+            return [];
+        }
+        ksort($candidates);
+
         $fields = [];
-        foreach (self::$providers as ['reflectionClass' => $providerReflection, 'metadata' => $providerMetadata]) {
-            $defaultAccessAnnotation = self::getFirstMetadataMatching(static::getMetadatas($providerReflection), Metadata\Access::class);
-            $defaultIsPublicAnnotation = self::getFirstMetadataMatching(static::getMetadatas($providerReflection), Metadata\IsPublic::class);
+        foreach ($candidates as $providerIndex => $_) {
+            ['reflectionClass' => $providerReflection, 'metadata' => $providerMetadata] = self::$providers[$providerIndex];
+            $providerMetadatas = self::getCachedMetadatas($providerReflection);
+            $defaultAccessAnnotation = self::getFirstMetadataMatching($providerMetadatas, Metadata\Access::class);
+            $defaultIsPublicAnnotation = self::getFirstMetadataMatching($providerMetadatas, Metadata\IsPublic::class);
 
             $defaultAccess = $defaultAccessAnnotation ? self::formatExpression($defaultAccessAnnotation->value) : false;
             $defaultIsPublic = $defaultIsPublicAnnotation ? self::formatExpression($defaultIsPublicAnnotation->value) : false;
 
             $methods = [];
             // First found the methods matching the targeted type
-            foreach ($providerReflection->getMethods() as $method) {
-                $metadatas = static::getMetadatas($method);
-
-                $metadata = self::getFirstMetadataMatching($metadatas, [Metadata\Mutation::class, Metadata\Query::class]);
-                if (null === $metadata) {
-                    continue;
-                }
-
-                // TODO: Remove old property check in 1.1
-                $metadataTargets = $metadata->targetTypes ?? null;
-
-                if (null === $metadataTargets) {
-                    if ($metadata instanceof Metadata\Mutation && isset($providerMetadata->targetMutationTypes)) {
-                        $metadataTargets = $providerMetadata->targetMutationTypes;
-                    } elseif ($metadata instanceof Metadata\Query && isset($providerMetadata->targetQueryTypes)) {
-                        $metadataTargets = $providerMetadata->targetQueryTypes;
-                    }
-                }
-
+            foreach ($index['methods'][$providerIndex] as [$method, $metadata, $metadataTargets]) {
                 if (null === $metadataTargets) {
                     if ($isDefaultTarget) {
                         $metadataTargets = [$targetType];
@@ -853,6 +876,104 @@ abstract class MetadataParser implements PreParserInterface
         }
 
         return $fields;
+    }
+
+    /**
+     * Reads the queries and mutations of all providers once and groups them by target.
+     *
+     * Every type asks for the fields the providers add to it. Walking all providers and all their
+     * methods for each type (reading the metadata again each time) makes parsing quadratic.
+     *
+     * - "targets": providers with at least one method explicitly attached to the given type
+     * - "defaults": providers with at least one method attached to the root types of the default schema
+     * - "always": providers with targets that cannot be indexed safely (not a plain type name)
+     *
+     * @return array{methods: array<int, array<int, array{0: ReflectionMethod, 1: object, 2: array|null}>>, targets: array<string, array<int, true>>, defaults: array<int, true>, always: array<int, true>}
+     */
+    private static function getProvidersIndex(): array
+    {
+        if (isset(self::$providersIndex[static::class])) {
+            return self::$providersIndex[static::class];
+        }
+
+        $index = ['methods' => [], 'targets' => [], 'defaults' => [], 'always' => []];
+        foreach (self::$providers as $providerIndex => ['reflectionClass' => $providerReflection, 'metadata' => $providerMetadata]) {
+            $index['methods'][$providerIndex] = [];
+            foreach ($providerReflection->getMethods() as $method) {
+                $metadatas = static::getMetadatas($method);
+
+                $metadata = self::getFirstMetadataMatching($metadatas, [Metadata\Mutation::class, Metadata\Query::class]);
+                if (null === $metadata) {
+                    continue;
+                }
+                // read again when the field configuration of the method is built
+                self::$metadatas[static::class][self::getMetadatasCacheKey($method)] = $metadatas;
+
+                // TODO: Remove old property check in 1.1
+                $metadataTargets = $metadata->targetTypes ?? null;
+
+                if (null === $metadataTargets) {
+                    if ($metadata instanceof Metadata\Mutation && isset($providerMetadata->targetMutationTypes)) {
+                        $metadataTargets = $providerMetadata->targetMutationTypes;
+                    } elseif ($metadata instanceof Metadata\Query && isset($providerMetadata->targetQueryTypes)) {
+                        $metadataTargets = $providerMetadata->targetQueryTypes;
+                    }
+                }
+
+                $index['methods'][$providerIndex][] = [$method, $metadata, $metadataTargets];
+
+                if (null === $metadataTargets) {
+                    $index['defaults'][$providerIndex] = true;
+                    continue;
+                }
+
+                foreach ($metadataTargets as $metadataTarget) {
+                    // targets are matched with a loose comparison: only index what compares like a name
+                    if (is_string($metadataTarget) && !is_numeric($metadataTarget)) {
+                        $index['targets'][$metadataTarget][$providerIndex] = true;
+                    } else {
+                        $index['always'][$providerIndex] = true;
+                    }
+                }
+            }
+        }
+
+        return self::$providersIndex[static::class] = $index;
+    }
+
+    /**
+     * Metadata of a reflector, read once for classes and for the methods of providers.
+     */
+    private static function getCachedMetadatas(Reflector $reflector): array
+    {
+        $key = self::getMetadatasCacheKey($reflector);
+        if (null === $key) {
+            return static::getMetadatas($reflector);
+        }
+
+        if (isset(self::$metadatas[static::class][$key])) {
+            return self::$metadatas[static::class][$key];
+        }
+
+        $metadatas = static::getMetadatas($reflector);
+        if ($reflector instanceof ReflectionClass) {
+            self::$metadatas[static::class][$key] = $metadatas;
+        }
+
+        return $metadatas;
+    }
+
+    private static function getMetadatasCacheKey(Reflector $reflector): ?string
+    {
+        if ($reflector instanceof ReflectionClass) {
+            return $reflector->name;
+        }
+
+        if ($reflector instanceof ReflectionMethod) {
+            return $reflector->class.'::'.$reflector->name.'()';
+        }
+
+        return null;
     }
 
     /**
@@ -912,9 +1033,15 @@ abstract class MetadataParser implements PreParserInterface
      */
     private static function getFirstMetadataMatching(array $metadatas, $metadataClasses)
     {
-        $metas = self::getMetadataMatching($metadatas, $metadataClasses);
+        foreach ($metadatas as $metadata) {
+            foreach ((array) $metadataClasses as $metadataClass) {
+                if ($metadata instanceof $metadataClass) {
+                    return $metadata;
+                }
+            }
+        }
 
-        return array_shift($metas);
+        return null;
     }
 
     /**
@@ -928,19 +1055,17 @@ abstract class MetadataParser implements PreParserInterface
      */
     private static function getMetadataMatching(array $metadatas, $metadataClasses)
     {
-        if (is_string($metadataClasses)) {
-            $metadataClasses = [$metadataClasses];
-        }
-
-        return array_values(array_filter($metadatas, function ($metadata) use ($metadataClasses) {
-            foreach ($metadataClasses as $metadataClass) {
+        $matching = [];
+        foreach ($metadatas as $metadata) {
+            foreach ((array) $metadataClasses as $metadataClass) {
                 if ($metadata instanceof $metadataClass) {
-                    return true;
+                    $matching[] = $metadata;
+                    break;
                 }
             }
+        }
 
-            return false;
-        }));
+        return $matching;
     }
 
     /**

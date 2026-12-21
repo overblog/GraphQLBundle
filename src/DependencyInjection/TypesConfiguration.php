@@ -31,6 +31,17 @@ final class TypesConfiguration implements ConfigurationInterface
         'custom-scalar',
     ];
 
+    private bool $preProcessTypes;
+
+    /**
+     * @param bool $preProcessTypes whether the root node applies the config processors (relay, builders,
+     *                              inheritance...) before normalization; to disable when that was done already
+     */
+    public function __construct(bool $preProcessTypes = true)
+    {
+        $this->preProcessTypes = $preProcessTypes;
+    }
+
     public function getConfigTreeBuilder(): TreeBuilder
     {
         $treeBuilder = new TreeBuilder('overblog_graphql_types');
@@ -40,7 +51,9 @@ final class TypesConfiguration implements ConfigurationInterface
 
         $configTypeKeys = array_map(fn ($type) => $this->normalizedConfigTypeKey($type), self::$types);
 
-        $this->addBeforeNormalization($rootNode);
+        if ($this->preProcessTypes) {
+            $this->addBeforeNormalization($rootNode);
+        }
 
         // @phpstan-ignore-next-line
         $rootNode

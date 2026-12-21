@@ -11,6 +11,7 @@ use Overblog\GraphQLBundle\Config\Parser\GraphQLParser;
 use Overblog\GraphQLBundle\Config\Parser\ParserInterface;
 use Overblog\GraphQLBundle\Config\Parser\PreParserInterface;
 use Overblog\GraphQLBundle\Config\Parser\YamlParser;
+use Overblog\GraphQLBundle\Config\Processor as ConfigProcessor;
 use Overblog\GraphQLBundle\DependencyInjection\TypesConfiguration;
 use Overblog\GraphQLBundle\OverblogGraphQLBundle;
 use ReflectionClass;
@@ -23,17 +24,23 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\Finder\Finder;
 use Symfony\Component\Finder\SplFileInfo;
 
+use function array_chunk;
 use function array_count_values;
 use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_replace_recursive;
+use function count;
 use function dirname;
 use function implode;
 use function is_a;
+use function is_array;
 use function is_dir;
+use function is_string;
+use function reset;
 use function sprintf;
+use function str_contains;
 
 final class ConfigParserPass implements CompilerPassInterface
 {
@@ -75,6 +82,11 @@ final class ConfigParserPass implements CompilerPassInterface
 
     public const DEFAULT_TYPES_SUFFIX = '.types';
 
+    /**
+     * Number of types handed to the config tree at once, see processConfiguration().
+     */
+    private const TYPES_PER_CHUNK = 100;
+
     public function process(ContainerBuilder $container): void
     {
         $config = $this->processConfiguration([$this->getConfigs($container)]);
@@ -83,7 +95,56 @@ final class ConfigParserPass implements CompilerPassInterface
 
     public function processConfiguration(array $configs): array
     {
-        return (new Processor())->processConfiguration(new TypesConfiguration(), $configs);
+        $processor = new Processor();
+        $types = 1 === count($configs) ? reset($configs) : null;
+
+        // A single configuration whose types are all normalized on their own by the root node of the
+        // config tree: they are handed to it a few at a time. Processing all of them at once keeps
+        // several complete copies of the configuration (raw, normalized, finalized) at the same time.
+        if (is_array($types) && self::areIndependentTypes($types)) {
+            // the root node does this before anything else, see TypesConfiguration::addBeforeNormalization()
+            $types = ConfigProcessor::process($types, ConfigProcessor::BEFORE_NORMALIZATION);
+
+            if (self::areIndependentTypes($types)) {
+                unset($configs);
+                $configTree = (new TypesConfiguration(false))->getConfigTreeBuilder()->buildTree();
+                $processed = [];
+
+                foreach (array_chunk(array_keys($types), self::TYPES_PER_CHUNK) as $names) {
+                    $chunk = [];
+                    foreach ($names as $name) {
+                        $chunk[$name] = $types[$name];
+                        // the raw configuration of a type is released as soon as it is processed
+                        unset($types[$name]);
+                    }
+                    $processed += $processor->process($configTree, [$chunk]);
+                }
+
+                return $processed;
+            }
+
+            // The pre-processors gave the root node something to do (a key to normalize): everything
+            // goes through the tree at once, without running them a second time.
+            return $processor->processConfiguration(new TypesConfiguration(false), [$types]);
+        }
+
+        return $processor->processConfiguration(new TypesConfiguration(), $configs);
+    }
+
+    /**
+     * Whether the root node of the config tree maps every type to itself, under its own key: no key to
+     * normalize ("-" to "_"), to take from a "name" attribute or to generate, which all depend on the
+     * other types.
+     */
+    private static function areIndependentTypes(array $types): bool
+    {
+        foreach ($types as $name => $type) {
+            if (!is_string($name) || str_contains($name, '-') || (is_array($type) && isset($type['name']))) {
+                return false;
+            }
+        }
+
+        return [] !== $types;
     }
 
     private function getConfigs(ContainerBuilder $container): array
