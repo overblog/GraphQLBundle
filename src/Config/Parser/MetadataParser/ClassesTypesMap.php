@@ -12,6 +12,20 @@ final class ClassesTypesMap
     private array $classesMap = [];
 
     /**
+     * Reverse lookup of the classes map: class name => [GraphQL type name => kind], in registration order.
+     *
+     * @var array<string, array<string, string>>
+     */
+    private array $typesByClass = [];
+
+    /**
+     * The GraphQL type names per kind ("type", "interface", "enum"...), in registration order.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $typesByKind = [];
+
+    /**
      * @var array<string, array<string,string>>
      */
     private array $interfacesMap = [];
@@ -31,7 +45,23 @@ final class ClassesTypesMap
      */
     public function addClassType(string $typeName, string $className, string $graphQLType): void
     {
+        $isNew = !isset($this->classesMap[$typeName]);
         $this->classesMap[$typeName] = ['class' => $className, 'type' => $graphQLType];
+
+        if ($isNew) {
+            $this->typesByClass[$className][$typeName] = $graphQLType;
+            $this->typesByKind[$graphQLType][$typeName] = true;
+
+            return;
+        }
+
+        // An overwritten type keeps its position in the map: rebuild to resolve and search in the same order.
+        $this->typesByClass = [];
+        $this->typesByKind = [];
+        foreach ($this->classesMap as $name => $config) {
+            $this->typesByClass[$config['class']][$name] = $config['type'];
+            $this->typesByKind[$config['type']][$name] = true;
+        }
     }
 
     /**
@@ -39,11 +69,10 @@ final class ClassesTypesMap
      */
     public function resolveType(string $className, array $filteredTypes = []): ?string
     {
-        foreach ($this->classesMap as $gqlType => $config) {
-            if ($config['class'] === $className) {
-                if (empty($filteredTypes) || in_array($config['type'], $filteredTypes)) {
-                    return $gqlType;
-                }
+        // Called for every guessed field and argument: must not scan the whole map.
+        foreach ($this->typesByClass[$className] ?? [] as $gqlType => $type) {
+            if (empty($filteredTypes) || in_array($type, $filteredTypes)) {
+                return $gqlType;
             }
         }
 
@@ -64,10 +93,10 @@ final class ClassesTypesMap
     public function searchClassesMapBy(callable $predicate, string $type): array
     {
         $classNames = [];
-        foreach ($this->classesMap as $gqlType => $config) {
-            if ($config['type'] !== $type) {
-                continue;
-            }
+        // Called for every type without explicit interfaces (and every union without explicit types):
+        // only the types of the requested kind are looked at, not the whole map.
+        foreach ($this->typesByKind[$type] ?? [] as $gqlType => $_) {
+            $config = $this->classesMap[$gqlType];
 
             if ($predicate($gqlType, $config)) {
                 $classNames[$gqlType] = $config;

@@ -11,6 +11,7 @@ use phpDocumentor\Reflection\DocBlockFactoryInterface;
 use phpDocumentor\Reflection\Type;
 use phpDocumentor\Reflection\Types\AbstractList;
 use phpDocumentor\Reflection\Types\Compound;
+use phpDocumentor\Reflection\Types\Context;
 use phpDocumentor\Reflection\Types\ContextFactory;
 use phpDocumentor\Reflection\Types\Mixed_;
 use phpDocumentor\Reflection\Types\Null_;
@@ -26,6 +27,8 @@ use function sprintf;
 final class DocBlockTypeGuesser extends PhpTypeGuesser
 {
     protected ?DocBlockFactoryInterface $factory;
+    private ?Context $context = null;
+    private ?string $contextClass = null;
 
     public function getName(): string
     {
@@ -42,12 +45,18 @@ final class DocBlockTypeGuesser extends PhpTypeGuesser
      */
     public function guessType(ReflectionClass $reflectionClass, Reflector $reflector, array $filterGraphQLTypes = []): ?string
     {
-        $contextFactory = new ContextFactory();
-        $context = $contextFactory->createFromReflector($reflectionClass);
         $docBlockComment = $reflector->getDocComment();
         if (!$docBlockComment) {
             throw new TypeGuessingException(sprintf('Doc Block not found'));
         }
+
+        // Building the context tokenizes the whole file of the class: do it once per class,
+        // and only if there is a doc block to resolve.
+        if (!isset($this->context) || $this->contextClass !== $reflectionClass->getName()) {
+            $this->context = (new ContextFactory())->createFromReflector($reflectionClass);
+            $this->contextClass = $reflectionClass->getName();
+        }
+        $context = $this->context;
 
         try {
             $docBlock = $this->getParser()->create($docBlockComment, $context);
