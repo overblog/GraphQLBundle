@@ -104,10 +104,14 @@ abstract class BaseTestCase extends WebTestCase
         static::assertSame($expected, $result, json_encode($result));
     }
 
-    protected static function query(string $query, string $username, string $testCase, string $password = self::DEFAULT_PASSWORD): KernelBrowser
+    protected static function query(string $query, string $username, string $testCase, string $password = self::DEFAULT_PASSWORD, string $method = 'GET'): KernelBrowser
     {
         $client = static::createClientAuthenticated($username, $testCase, $password);
-        $client->request('GET', '/', ['query' => $query]);
+        if ('GET' === $method) {
+            $client->request('GET', '/', ['query' => $query]);
+        } else {
+            $client->request('POST', '/', ['query' => $query], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']);
+        }
 
         return $client;
     }
@@ -127,10 +131,10 @@ abstract class BaseTestCase extends WebTestCase
         return $client;
     }
 
-    protected static function assertResponse(string $query, array $expected, ?string $username, string $testCase, ?string $password = self::DEFAULT_PASSWORD, ?array $variables = null): KernelBrowser
+    protected static function assertResponse(string $query, array $expected, ?string $username, string $testCase, ?string $password = self::DEFAULT_PASSWORD, ?array $variables = null, string $method = 'GET'): KernelBrowser
     {
         $client = self::createClientAuthenticated($username, $testCase, $password);
-        $result = self::sendRequest($client, $query, false, $variables);
+        $result = self::sendRequest($client, $query, false, $variables, $method);
 
         static::assertSame($expected, json_decode($result, true), $result);
 
@@ -140,9 +144,14 @@ abstract class BaseTestCase extends WebTestCase
     /**
      * @return mixed
      */
-    protected static function sendRequest(KernelBrowser $client, string $query, bool $isDecoded = false, ?array $variables = null)
+    protected static function sendRequest(KernelBrowser $client, string $query, bool $isDecoded = false, ?array $variables = null, string $method = 'GET')
     {
-        $client->request('GET', '/', ['query' => $query, 'variables' => json_encode($variables)]);
+        $parameters = ['query' => $query, 'variables' => json_encode($variables)];
+        if ('GET' === $method) {
+            $client->request('GET', '/', $parameters);
+        } else {
+            $client->request('POST', '/', $parameters, [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']);
+        }
         $result = $client->getResponse()->getContent();
 
         return $isDecoded ? json_decode($result, true) : $result;
