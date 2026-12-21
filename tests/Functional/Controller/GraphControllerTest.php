@@ -374,6 +374,15 @@ final class GraphControllerTest extends TestCase
         $this->assertCORSHeadersNotExists($client);
     }
 
+    public function testEndpointActionRejectsMutationOverGetWithCORS(): void
+    {
+        $client = static::createClient(['test_case' => 'connectionWithCORS']);
+        $client->request('GET', '/', ['query' => 'mutation { __typename }'], [], ['HTTP_Origin' => 'http://example.com']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+        $this->assertCORSHeadersExists($client, 405);
+    }
+
     /**
      * @param KernelBrowser $client
      */
@@ -390,10 +399,10 @@ final class GraphControllerTest extends TestCase
     /**
      * @param KernelBrowser $client
      */
-    private function assertCORSHeadersExists($client): void
+    private function assertCORSHeadersExists($client, int $expectedStatusCode = 200): void
     {
         $response = $client->getResponse();
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame($expectedStatusCode, $response->getStatusCode());
         $this->assertSame('http://example.com', $response->headers->get('Access-Control-Allow-Origin'));
         $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Access-Control-Allow-Methods'));
         $this->assertSame('true', $response->headers->get('Access-Control-Allow-Credentials'));

@@ -66,12 +66,17 @@ final class GraphController
             $response = new JsonResponse([], 200);
         } else {
             if (!in_array($request->getMethod(), ['POST', 'GET'])) {
-                return new JsonResponse('', 405);
+                $response = new JsonResponse('', 405);
+            } else {
+                try {
+                    $payload = $this->processQuery($request, $schemaName, $batched);
+                    $response = new JsonResponse('', 200);
+                    $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
+                    $response->setData($payload);
+                } catch (MethodNotAllowedHttpException $exception) {
+                    $response = new JsonResponse($exception->getMessage(), 405, $exception->getHeaders());
+                }
             }
-            $payload = $this->processQuery($request, $schemaName, $batched);
-            $response = new JsonResponse('', 200);
-            $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
-            $response->setData($payload);
         }
         $this->addCORSHeadersIfNeeded($response, $request);
 
