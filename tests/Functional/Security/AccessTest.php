@@ -366,7 +366,7 @@ final class AccessTest extends TestCase
             ],
         ];
 
-        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, $result), $expected, static::USER_ADMIN, 'access');
+        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, $result), $expected, static::USER_ADMIN, 'access', method: 'POST');
         $this->assertTrue(SimpleMutationWithThunkFieldsMutation::hasMutate(true));
     }
 
@@ -395,7 +395,7 @@ final class AccessTest extends TestCase
             ],
         ];
 
-        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, 321), $expected, static::USER_ADMIN, 'access');
+        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, 321), $expected, static::USER_ADMIN, 'access', method: 'POST');
         $this->assertTrue(SimpleMutationWithThunkFieldsMutation::hasMutate(true));
     }
 
@@ -419,7 +419,7 @@ final class AccessTest extends TestCase
             ],
         ];
 
-        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, 123), $expected, static::USER_RYAN, 'access');
+        $this->assertResponse(sprintf($this->simpleMutationWithThunkQuery, 123), $expected, static::USER_RYAN, 'access', method: 'POST');
         $this->assertFalse(SimpleMutationWithThunkFieldsMutation::hasMutate(true));
     }
 

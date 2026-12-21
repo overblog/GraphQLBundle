@@ -174,6 +174,6 @@ final class SchemaLanguageTest extends TestCase
             ],
         ];
 
-        $this->assertResponse($query, $expected, static::ANONYMOUS_USER, 'schemaLanguage');
+        $this->assertResponse($query, $expected, static::ANONYMOUS_USER, 'schemaLanguage', method: 'POST');
     }
 }

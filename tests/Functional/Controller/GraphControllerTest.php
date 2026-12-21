@@ -165,6 +165,76 @@ final class GraphControllerTest extends TestCase
         $client->request('GET', '/', ['query' => $query, 'variables' => '"firstFriends": 2}']);
     }
 
+    public function testEndpointActionRejectsMutationOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }']);
+
+        $response = $client->getResponse();
+        $this->assertSame(405, $response->getStatusCode());
+        $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Allow'));
+        $this->assertSame(['errors' => [['message' => 'Can only perform a mutation operation from a POST request.']]], self::decodeResponse($response));
+    }
+
+    public function testEndpointActionRejectsSubscriptionOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'subscription { simpleSubscription }']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testEndpointActionDoesNotRejectInvalidQueryOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('GET', '/', ['query' => 'mutation {']);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertArrayHasKey('errors', $result);
+    }
+
+    public function testEndpointActionRejectsMutationOverGetSelectedByOperationName(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $query = 'query Q { __typename } mutation M { simpleMutation(input: {clientMutationId: "1"}) { result } }';
+        $client->request('GET', '/', ['query' => $query, 'operationName' => 'M']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testEndpointActionAcceptsMutationOverPost(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $client->request('POST', '/', ['query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }'], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertSame(['data' => ['simpleMutation' => ['result' => 1]]], $result);
+    }
+
+    public function testBatchEndpointActionRejectsMutationOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'mutation']);
+        $content = json_encode([
+            ['id' => 'query', 'query' => 'query { __typename }'],
+            ['id' => 'mutation', 'query' => 'mutation { simpleMutation(input: {clientMutationId: "1"}) { result } }'],
+        ]) ?: null;
+        $client->request('GET', '/batch', [], [], ['CONTENT_TYPE' => 'application/json'], $content);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+    }
+
+    public function testBatchEndpointActionAcceptsQueriesOverGet(): void
+    {
+        $client = static::createClient(['test_case' => 'connection']);
+        $content = json_encode([
+            ['id' => 'query', 'query' => 'query { __typename }'],
+        ]) ?: null;
+        $client->request('GET', '/batch', [], [], ['CONTENT_TYPE' => 'application/json'], $content);
+        $result = self::decodeResponse($client->getResponse());
+
+        $this->assertSame([['id' => 'query', 'payload' => ['data' => ['__typename' => 'Query']]]], $result);
+    }
+
     public function testEndpointActionPreservesFloats(): void
     {
         $client = static::createClient(['test_case' => 'preserveFloats']);
@@ -296,7 +366,18 @@ final class GraphControllerTest extends TestCase
         $client = static::createClient(['test_case' => 'connection']);
         $this->disableCatchExceptions($client);
         $client->request('PUT', '/', [], [], ['HTTP_Origin' => 'http://example.com']);
-        $this->assertSame(405, $client->getResponse()->getStatusCode());
+        $response = $client->getResponse();
+        $this->assertSame(405, $response->getStatusCode());
+        $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Allow'));
+    }
+
+    public function testUnAuthorizedMethodWithCORS(): void
+    {
+        $client = static::createClient(['test_case' => 'connectionWithCORS']);
+        $this->disableCatchExceptions($client);
+        $client->request('PUT', '/', [], [], ['HTTP_Origin' => 'http://example.com']);
+
+        $this->assertCORSHeadersExists($client, 405);
     }
 
     public function testPreflightedRequestWhenEnabled(): void
@@ -317,6 +398,15 @@ final class GraphControllerTest extends TestCase
         $this->assertCORSHeadersNotExists($client);
     }
 
+    public function testEndpointActionRejectsMutationOverGetWithCORS(): void
+    {
+        $client = static::createClient(['test_case' => 'connectionWithCORS']);
+        $client->request('GET', '/', ['query' => 'mutation { __typename }'], [], ['HTTP_Origin' => 'http://example.com']);
+
+        $this->assertSame(405, $client->getResponse()->getStatusCode());
+        $this->assertCORSHeadersExists($client, 405);
+    }
+
     /**
      * @param KernelBrowser $client
      */
@@ -333,10 +423,10 @@ final class GraphControllerTest extends TestCase
     /**
      * @param KernelBrowser $client
      */
-    private function assertCORSHeadersExists($client): void
+    private function assertCORSHeadersExists($client, int $expectedStatusCode = 200): void
     {
         $response = $client->getResponse();
-        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame($expectedStatusCode, $response->getStatusCode());
         $this->assertSame('http://example.com', $response->headers->get('Access-Control-Allow-Origin'));
         $this->assertSame('OPTIONS, GET, POST', $response->headers->get('Access-Control-Allow-Methods'));
         $this->assertSame('true', $response->headers->get('Access-Control-Allow-Credentials'));
