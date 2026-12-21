@@ -23,10 +23,7 @@ final class PropertyMetadata extends MemberMetadata
      */
     protected function newReflectionMember($objectOrClassName): ReflectionProperty
     {
-        $member = new ReflectionProperty($objectOrClassName, $this->getName());
-        $member->setAccessible(true);
-
-        return $member;
+        return new ReflectionProperty($objectOrClassName, $this->getName());
     }
 
     #[ReturnTypeWillChange]

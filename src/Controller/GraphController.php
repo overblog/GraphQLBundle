@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Controller;
 
+use GraphQL\Error\SyntaxError;
+use GraphQL\Language\Parser as GraphQLParser;
+use GraphQL\Utils\AST;
 use Overblog\GraphQLBundle\Request\BatchParser;
 use Overblog\GraphQLBundle\Request\Executor;
 use Overblog\GraphQLBundle\Request\Parser;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 
 use function in_array;
+use function is_string;
+use function sprintf;
 
 final class GraphController
 {
@@ -60,12 +66,17 @@ final class GraphController
             $response = new JsonResponse([], 200);
         } else {
             if (!in_array($request->getMethod(), ['POST', 'GET'])) {
-                return new JsonResponse('', 405);
+                $response = new JsonResponse('', 405, ['Allow' => 'OPTIONS, GET, POST']);
+            } else {
+                try {
+                    $payload = $this->processQuery($request, $schemaName, $batched);
+                    $response = new JsonResponse('', 200);
+                    $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
+                    $response->setData($payload);
+                } catch (MethodNotAllowedHttpException $exception) {
+                    $response = new JsonResponse(['errors' => [['message' => $exception->getMessage()]]], 405, $exception->getHeaders());
+                }
             }
-            $payload = $this->processQuery($request, $schemaName, $batched);
-            $response = new JsonResponse('', 200);
-            $response->setEncodingOptions(JsonResponse::DEFAULT_ENCODING_OPTIONS | JSON_PRESERVE_ZERO_FRACTION);
-            $response->setData($payload);
         }
         $this->addCORSHeadersIfNeeded($response, $request);
 
@@ -97,6 +108,11 @@ final class GraphController
     private function processBatchQuery(Request $request, ?string $schemaName = null): array
     {
         $queries = $this->batchParser->parse($request);
+
+        foreach ($queries as $query) {
+            $this->denyNonQueryOperationOverGet($request, $query);
+        }
+
         $payloads = [];
 
         foreach ($queries as $query) {
@@ -115,7 +131,32 @@ final class GraphController
     private function processNormalQuery(Request $request, ?string $schemaName = null): array
     {
         $params = $this->requestParser->parse($request);
+        $this->denyNonQueryOperationOverGet($request, $params);
 
         return $this->requestExecutor->execute($schemaName, $params)->toArray();
+    }
+
+    private function denyNonQueryOperationOverGet(Request $request, array $params): void
+    {
+        if ('GET' !== $request->getMethod()) {
+            return;
+        }
+
+        $query = $params[Parser::PARAM_QUERY] ?? null;
+        if (!is_string($query)) {
+            return;
+        }
+
+        try {
+            $document = GraphQLParser::parse($query);
+        } catch (SyntaxError) {
+            return;
+        }
+
+        $operationName = $params[Parser::PARAM_OPERATION_NAME] ?? null;
+        $operation = AST::getOperationAST($document, is_string($operationName) ? $operationName : null);
+        if (null !== $operation && 'query' !== $operation->operation) {
+            throw new MethodNotAllowedHttpException(['OPTIONS', 'GET', 'POST'], sprintf('Can only perform a %s operation from a POST request.', $operation->operation));
+        }
     }
 }
