@@ -317,6 +317,19 @@ final class AccessTest extends TestCase
         $this->assertResponse('query { user { friendsAsArrayAsync } }', $expected, static::USER_ADMIN, 'access');
     }
 
+    public function testUserAccessToKeyedUserFriendsAsArrayWithPromisedAccess(): void
+    {
+        $expected = [
+            'data' => [
+                'user' => [
+                    'friendsAsKeyedArrayAsync' => [1, null, 3],
+                ],
+            ],
+        ];
+
+        $this->assertResponse('query { user { friendsAsKeyedArrayAsync } }', $expected, static::USER_ADMIN, 'access');
+    }
+
     public function testUserAccessToUserFriendsWithPromisedAccess(): void
     {
         $expected = [

@@ -118,23 +118,25 @@ final class AccessResolver
      */
     private function filterList(iterable $result, callable $accessChecker, array $resolveArgs)
     {
+        $keys = [];
         $objects = [];
         $accesses = [];
         $hasPromise = false;
 
         foreach ($result as $key => $object) {
-            $objects[$key] = $object;
+            $keys[] = $key;
+            $objects[] = $object;
             $accessOrPromise = $this->hasAccess($accessChecker, $resolveArgs, $object);
             if ($this->isThenable($accessOrPromise)) {
                 $hasPromise = true;
                 $accessOrPromise = $this->createPromise($accessOrPromise);
             }
-            $accesses[$key] = $accessOrPromise;
+            $accesses[] = $accessOrPromise;
         }
 
-        $apply = static function (array $accesses) use ($result, $objects) {
-            foreach ($accesses as $key => $hasAccess) {
-                $result[$key] = $hasAccess ? $objects[$key] : null; // @phpstan-ignore-line
+        $apply = static function (array $accesses) use ($result, $keys, $objects) {
+            foreach ($accesses as $position => $hasAccess) {
+                $result[$keys[$position]] = $hasAccess ? $objects[$position] : null; // @phpstan-ignore-line
             }
 
             return $result;
