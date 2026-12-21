@@ -113,6 +113,41 @@ final class AccessTest extends TestCase
         );
     }
 
+    public function testNotAuthenticatedUserAccessWithObjectAndPromisedFulfilledTrue(): void
+    {
+        $this->assertResponse(
+            'query { user { isEnabledForObject(hasAccess: true) } }',
+            ['data' => ['user' => ['isEnabledForObject' => true]]],
+            static::ANONYMOUS_USER,
+            'access'
+        );
+    }
+
+    public function testNotAuthenticatedUserAccessWithObjectAndPromisedFulfilledFalse(): void
+    {
+        $this->assertResponse(
+            'query { user { isEnabledForObject(hasAccess: false) } }',
+            [
+                'data' => [
+                    'user' => [
+                        'isEnabledForObject' => null,
+                    ],
+                ],
+                'extensions' => [
+                    'warnings' => [
+                        [
+                            'message' => 'Access denied to this field.',
+                            'locations' => [['line' => 1, 'column' => 16]],
+                            'path' => ['user', 'isEnabledForObject'],
+                        ],
+                    ],
+                ],
+            ],
+            static::ANONYMOUS_USER,
+            'access'
+        );
+    }
+
     public function testNotAuthenticatedUserAccessToUserName(): void
     {
         $expected = [
@@ -267,6 +302,55 @@ final class AccessTest extends TestCase
         ];
 
         $this->assertResponse('query { user { friendsAsArray } }', $expected, static::USER_ADMIN, 'access');
+    }
+
+    public function testUserAccessToUserFriendsAsArrayWithPromisedAccess(): void
+    {
+        $expected = [
+            'data' => [
+                'user' => [
+                    'friendsAsArrayAsync' => [1, null, 3],
+                ],
+            ],
+        ];
+
+        $this->assertResponse('query { user { friendsAsArrayAsync } }', $expected, static::USER_ADMIN, 'access');
+    }
+
+    public function testUserAccessToKeyedUserFriendsAsArrayWithPromisedAccess(): void
+    {
+        $expected = [
+            'data' => [
+                'user' => [
+                    'friendsAsKeyedArrayAsync' => [1, null, 3],
+                ],
+            ],
+        ];
+
+        $this->assertResponse('query { user { friendsAsKeyedArrayAsync } }', $expected, static::USER_ADMIN, 'access');
+    }
+
+    public function testUserAccessToUserFriendsWithPromisedAccess(): void
+    {
+        $expected = [
+            'data' => [
+                'user' => [
+                    'friendsAsync' => [
+                        'edges' => [
+                            ['node' => ['name' => 'Nick']],
+                            ['node' => null],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $this->assertResponse(
+            'query { user { friendsAsync(first: 2) { edges { node { name } } } } }',
+            $expected,
+            static::USER_ADMIN,
+            'access'
+        );
     }
 
     public function testMutationAllowedUser(): void
