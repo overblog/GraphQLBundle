@@ -101,8 +101,20 @@ final class TypeGenerator
 
     public function loadClasses(bool $forceReload = false): void
     {
-        if ($this->options->useClassMap && (!self::$classMapLoaded || $forceReload)) {
-            $classMapFile = $this->getClassesMap();
+        if ($this->options->useClassMap) {
+            self::loadClassMap($this->getClassesMap(), $forceReload);
+        }
+    }
+
+    /**
+     * Registers the autoloader of the generated types from a class map file.
+     *
+     * This is static on purpose: it runs on every kernel boot, so it must not require
+     * instantiating the generator (type builder, expression language, expression functions...).
+     */
+    public static function loadClassMap(string $classMapFile, bool $forceReload = false): void
+    {
+        if (!self::$classMapLoaded || $forceReload) {
             $classes = file_exists($classMapFile) ? require $classMapFile : [];
 
             /** @var ClassLoader $mapClassLoader */
