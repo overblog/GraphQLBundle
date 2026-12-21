@@ -21,7 +21,6 @@ final class ObjectMetadata extends ClassMetadata
     {
         // Use reflection to access private properties
         $propertiesReflection = new ReflectionProperty(ClassMetadata::class, 'properties');
-        $propertiesReflection->setAccessible(true);
         $properties = $propertiesReflection->getValue($this);
 
         if (!isset($properties[$property])) {
@@ -32,7 +31,6 @@ final class ObjectMetadata extends ClassMetadata
 
             // Use reflection to call private addPropertyMetadata method
             $addPropertyMetadataReflection = new ReflectionMethod(ClassMetadata::class, 'addPropertyMetadata');
-            $addPropertyMetadataReflection->setAccessible(true);
             $addPropertyMetadataReflection->invoke($this, $propertyMetadata);
 
             // Refresh properties array after addPropertyMetadata call
