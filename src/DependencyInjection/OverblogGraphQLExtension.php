@@ -252,11 +252,13 @@ final class OverblogGraphQLExtension extends Extension
                 $schemaConfig['mutation'],
                 $schemaConfig['subscription'],
                 $schemaConfig['types'],
+                $schemaConfig['resettable'],
             ]);
             // schema
             $schemaID = sprintf('%s.schema_%s', $this->getAlias(), $schemaName);
             $definition = $container->register($schemaID, Schema::class);
             $definition->setFactory([new Reference($schemaBuilderID), 'call']);
+            $definition->setShared(!$schemaConfig['resettable']);
 
             $executorDefinition->addMethodCall('addSchemaBuilder', [$schemaName, new Reference($schemaBuilderID)]);
         }

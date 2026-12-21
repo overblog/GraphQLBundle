@@ -6,6 +6,7 @@ overblog_graphql:
         class_namespace: "Overblog\\GraphQLBundle\\PublicField\\__DEFINITIONS__"
         schema:
             query: RootQuery
+            resettable: true
         mappings:
             types:
                 -

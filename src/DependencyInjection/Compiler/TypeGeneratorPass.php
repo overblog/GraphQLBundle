@@ -72,6 +72,7 @@ final class TypeGeneratorPass implements CompilerPassInterface
         $definition = $container->register($class);
         $definition->setFactory([new Reference(TypeFactory::class), 'create']);
         $definition->setPublic(false);
+        $definition->setShared(false);
         $definition->setArguments([$class]);
         $definition->addTag(TypeTaggedServiceMappingPass::TAG_NAME, ['alias' => $alias, 'generated' => true]);
     }
