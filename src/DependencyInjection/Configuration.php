@@ -22,6 +22,7 @@ use Symfony\Component\Config\Definition\ConfigurationInterface;
 
 use function array_keys;
 use function is_array;
+use function is_bool;
 use function is_int;
 use function is_numeric;
 use function is_string;
@@ -57,6 +58,7 @@ final class Configuration implements ConfigurationInterface
                 ->append($this->securitySection())
                 ->append($this->doctrineSection())
                 ->append($this->profilerSection())
+                ->append($this->documentCacheSection())
             ->end();
 
         return $treeBuilder;
@@ -316,6 +318,59 @@ final class Configuration implements ConfigurationInterface
             ->addDefaultsIfNotSet()
             ->children()
                 ->scalarNode('query_match')->defaultNull()->end()
+            ->end()
+        ;
+
+        return $node;
+    }
+
+    private function documentCacheSection(): ArrayNodeDefinition
+    {
+        $builder = new TreeBuilder('document_cache');
+
+        /** @var ArrayNodeDefinition $node */
+        $node = $builder->getRootNode();
+
+        // @phpstan-ignore-next-line
+        $node
+            ->info('Caches parsed (and optionally validated) query documents between requests. Disabled unless a pool is set.')
+            ->addDefaultsIfNotSet()
+            ->beforeNormalization()
+                // "true" says to cache but not where: reported as a pool that is not one
+                ->ifTrue(static fn ($v) => null === $v || is_bool($v) || is_string($v))
+                ->then(static fn ($v) => ['pool' => false === $v ? null : $v])
+            ->end()
+            ->children()
+                ->scalarNode('pool')
+                    ->info('PSR-6 cache pool service id. Use a pool of its own with a bounded size, whoever sends documents decides what is stored (see docs/performance).')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && (!is_string($v) || '' === $v))
+                        ->thenInvalid('A cache pool is needed to cache documents: the pool must be the id of a cache pool service, got %s.')
+                    ->end()
+                ->end()
+                // not an enum node: Symfony 5.4 drops null from the values of an enum node (array_unique)
+                ->scalarNode('validation')
+                    ->info('Skip the validation rules that only depend on the schema for documents that already passed them. By default (null), this is done unless a type hides fields with a "public" expression: the fields a document may use then depend on who sends it.')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && !is_bool($v))
+                        ->thenInvalid('The validation must be true, false or null, got %s.')
+                    ->end()
+                ->end()
+                ->scalarNode('lifetime')
+                    ->info('Lifetime of the cached documents in seconds, null to use the default of the pool.')
+                    ->defaultNull()
+                    ->validate()
+                        ->ifTrue(static fn ($v) => null !== $v && (!is_int($v) || $v < 1))
+                        ->thenInvalid('The lifetime must be a number of seconds greater than 0 or null, got %s.')
+                    ->end()
+                ->end()
+                ->integerNode('max_document_length')
+                    ->info('Documents longer than this (in bytes) are never cached.')
+                    ->defaultValue(16384)
+                    ->min(1)
+                ->end()
             ->end()
         ;
 
