@@ -75,6 +75,15 @@ final class OverblogGraphQLExtensionTest extends TestCase
         yield 'without class map' => [['use_classloader_listener' => false], false];
     }
 
+    public function testTheTypesConfigurationParameterIsKeptByDefault(): void
+    {
+        // by default as before, the packed configuration is opt-in
+        $this->assertTrue($this->load([])->getParameter('overblog_graphql.expose_types_config_parameter'));
+
+        $container = $this->load(['definitions' => ['expose_types_config_parameter' => false]]);
+        $this->assertFalse($container->getParameter('overblog_graphql.expose_types_config_parameter'));
+    }
+
     private function load(array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();

@@ -147,6 +147,7 @@ final class OverblogGraphQLExtension extends Extension
         $container->setParameter($this->getAlias().'.cache_dir', $config['definitions']['cache_dir']);
         $container->setParameter($this->getAlias().'.cache_dir_permissions', $config['definitions']['cache_dir_permissions']);
         $container->setParameter($this->getAlias().'.argument_class', $config['definitions']['argument_class']);
+        $container->setParameter($this->getAlias().'.expose_types_config_parameter', $config['definitions']['expose_types_config_parameter']);
     }
 
     private function setProfilerParameters(array $config, ContainerBuilder $container): void
