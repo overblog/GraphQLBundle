@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Tests\Functional\Inheritance;
 
+use GraphQL\Type\Definition\ObjectType;
 use Overblog\GraphQLBundle\Config\Processor\InheritanceProcessor;
+use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use Overblog\GraphQLBundle\Tests\Functional\TestCase;
+use Symfony\Component\DependencyInjection\Container;
+
+use function array_keys;
 
 final class InheritanceTest extends TestCase
 {
@@ -93,6 +98,29 @@ final class InheritanceTest extends TestCase
             ],
             $this->config['ChangeEventInput']
         );
+    }
+
+    public function testGeneratedTypesRegisteredAsServicesAreResolved(): void
+    {
+        /** @var Container $container */
+        $container = static::$kernel->getContainer();
+        /** @var class-string<ObjectType> $class */
+        $class = 'Overblog\\GraphQLBundle\\Inheritance\\__DEFINITIONS__\\QueryType';
+
+        // a private service of the container
+        $this->assertArrayHasKey($class, $container->getRemovedIds());
+
+        /** @var TypeResolver $typeResolver */
+        $typeResolver = $container->get('overblog_graphql.type_resolver');
+        /** @var ObjectType $query */
+        $query = $typeResolver->resolve('Query');
+        $this->assertInstanceOf($class, $query);
+        $this->assertSame(
+            ['id' => $class, 'aliases' => ['Query'], 'alias' => 'Query', 'generated' => true],
+            $typeResolver->getSolutionOptions('Query')
+        );
+        // the order of the inherited fields is not the same on every system
+        $this->assertEqualsCanonicalizing(['period', 'bar', 'sayHello'], array_keys($query->getFields()));
     }
 
     public function testDecoratorTypeShouldRemovedFromFinalConfig(): void

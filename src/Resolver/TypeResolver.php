@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Overblog\GraphQLBundle\Resolver;
 
+use Closure;
 use GraphQL\Type\Definition\Type;
+use Overblog\GraphQLBundle\Definition\Builder\TypeFactory;
 use Overblog\GraphQLBundle\Event\Events;
 use Overblog\GraphQLBundle\Event\TypeLoadedEvent;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -54,6 +56,21 @@ class TypeResolver extends AbstractResolver
     public function setIgnoreUnresolvableException(bool $ignoreUnresolvableException): void
     {
         $this->ignoreUnresolvableException = $ignoreUnresolvableException;
+    }
+
+    /**
+     * Registers the generated types: they are instantiated by the type factory when first needed.
+     *
+     * @param Closure(): TypeFactory $typeFactory returns the type factory, so that it is only created with the first type
+     * @param array<string, string>  $classes     type alias => generated class
+     */
+    public function setGeneratedTypes(Closure $typeFactory, array $classes): void
+    {
+        $this->setSolutionsFromFactory(
+            static fn (string $class): Type => $typeFactory()->create($class),
+            $classes,
+            ['generated' => true]
+        );
     }
 
     /**
