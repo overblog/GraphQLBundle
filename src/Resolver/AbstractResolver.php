@@ -159,6 +159,11 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
     {
         $id = $this->aliases[$id] ?? $id;
 
+        // asked with the resolved id: a subclass can override hasSolution() to hide a solution
+        if (!$this->hasSolution($id)) {
+            return null;
+        }
+
         // runtime registered solutions take precedence over compiled ones
         if (isset($this->solutionsFactory[$id])) {
             if (isset($this->solutions[$id]) || array_key_exists($id, $this->solutions)) {
@@ -227,11 +232,12 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
     private function loadSolutions(): array
     {
         $solutions = [];
-        foreach ($this->lazySolutionOptions as $name => $options) {
-            $solutions[$name] = $this->loadSolution((string) $name);
-        }
-        foreach ($this->solutionsFactory as $name => $factory) {
-            $solutions[$name] = $this->loadSolution((string) $name);
+        foreach ([...array_keys($this->lazySolutionOptions), ...array_keys($this->solutionsFactory)] as $name) {
+            // an id can also be the alias of another solution, which is the one loaded (and returned) then
+            $id = $this->aliases[$name] ?? (string) $name;
+            if ($this->hasSolution($id)) {
+                $solutions[$id] = $this->loadSolution((string) $name);
+            }
         }
 
         return $solutions;

@@ -8,6 +8,7 @@ use GraphQL\Type\Definition\ObjectType;
 use Overblog\GraphQLBundle\Resolver\QueryResolver;
 use Overblog\GraphQLBundle\Resolver\TypeResolver;
 use Overblog\GraphQLBundle\Resolver\UnresolvableException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use stdClass;
@@ -247,6 +248,89 @@ final class LazySolutionsResolverTest extends TestCase
         $this->assertSame([$solution], $resolver->loaded);
         $this->assertSame($solution, $resolver->getSolution('app.query'));
         $this->assertCount(1, $resolver->loaded);
+    }
+
+    public function testASolutionHiddenByHasSolutionIsNotLoaded(): void
+    {
+        $resolver = new class() extends QueryResolver {
+            public function hasSolution(string $id): bool
+            {
+                return 'app.hidden' !== $id && parent::hasSolution($id);
+            }
+        };
+        $resolver->setSolutionsLocator(
+            new ServiceLocator([
+                'app.hidden' => fn () => $this->fail('A hidden solution must not be instantiated.'),
+                'app.query' => fn () => 'query',
+            ]),
+            [
+                'app.hidden' => ['id' => 'app.hidden', 'aliases' => ['hidden'], 'method' => '__invoke'],
+                'app.query' => ['id' => 'app.query', 'aliases' => [], 'method' => '__invoke'],
+            ],
+            ['hidden' => 'app.hidden']
+        );
+
+        $this->assertNull($resolver->getSolution('app.hidden'));
+        $this->assertNull($resolver->getSolution('hidden'));
+        $this->assertSame(['app.query' => 'query'], $resolver->getSolutions());
+    }
+
+    /**
+     * A resolver overriding addSolution() gets one call per solution instead of a locator.
+     */
+    public function testARuntimeSolutionHiddenByHasSolutionIsNotLoaded(): void
+    {
+        $resolver = new class() extends QueryResolver {
+            public function addSolution(string $id, callable $factory, array $aliases = [], array $options = []): self
+            {
+                parent::addSolution($id, $factory, $aliases, $options);
+
+                return $this;
+            }
+
+            public function hasSolution(string $id): bool
+            {
+                return 'app.hidden' !== $id && parent::hasSolution($id);
+            }
+        };
+        $resolver->addSolution('app.hidden', fn () => $this->fail('A hidden solution must not be instantiated.'), ['hidden']);
+        $resolver->addSolution('app.query', fn () => 'query');
+
+        $this->assertNull($resolver->getSolution('app.hidden'));
+        $this->assertNull($resolver->getSolution('hidden'));
+        $this->assertSame(['app.query' => 'query'], $resolver->getSolutions());
+    }
+
+    /**
+     * @param array<string, string> $aliases
+     * @param array<string, string> $expected
+     */
+    #[DataProvider('idsThatAreAliasesProvider')]
+    public function testGetSolutionsIsKeyedByTheResolvedId(array $aliases, array $expected): void
+    {
+        $compiled = new QueryResolver();
+        $compiled->setSolutionsLocator(
+            new ServiceLocator(['a' => fn () => 'A', 'b' => fn () => 'B']),
+            ['a' => ['id' => 'a', 'aliases' => []], 'b' => ['id' => 'b', 'aliases' => []]],
+            $aliases
+        );
+
+        $runtime = new QueryResolver();
+        $runtime->addSolution('a', fn () => 'A', array_keys($aliases, 'a', true));
+        $runtime->addSolution('b', fn () => 'B', array_keys($aliases, 'b', true));
+
+        $this->assertEquals($expected, $compiled->getSolutions());
+        $this->assertEquals($expected, $runtime->getSolutions());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, array<string, string>}>
+     */
+    public static function idsThatAreAliasesProvider(): iterable
+    {
+        yield 'no alias' => [[], ['a' => 'A', 'b' => 'B']];
+        yield 'the id of a is an alias of b' => [['a' => 'b'], ['b' => 'B']];
+        yield 'each id is an alias of the other' => [['a' => 'b', 'b' => 'a'], ['a' => 'A', 'b' => 'B']];
     }
 
     private function createTypeResolver(): TypeResolver
