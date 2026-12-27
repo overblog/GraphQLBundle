@@ -195,9 +195,60 @@ final class FactorySolutionsResolverTest extends TestCase
         $this->assertSame(1, $factoryCalls);
     }
 
+    public function testASolutionHiddenByHasSolutionIsNotCreated(): void
+    {
+        $resolver = new class() extends TypeResolver {
+            public function hasSolution(string $id): bool
+            {
+                return 'App\\TotoType' !== $id && parent::hasSolution($id);
+            }
+        };
+        $this->registerTypes($resolver);
+
+        $this->assertNull($resolver->getSolution('Toto'));
+        $this->assertNull($resolver->getSolution('App\\TotoType'));
+        $this->assertSame(['App\\TataType'], array_keys($resolver->getSolutions()));
+        $this->assertSame(['App\\TataType' => 1], $this->instantiations);
+    }
+
+    public function testGetSolutionsIsKeyedByTheResolvedId(): void
+    {
+        $resolver = $this->createTypeResolver();
+        $custom = new ObjectType(['name' => 'Custom', 'fields' => []]);
+        // replaces a generated type by using its id as an alias
+        $resolver->addSolution('app.custom', fn () => $custom, ['App\\TotoType']);
+
+        $solutions = $resolver->getSolutions();
+
+        $this->assertSame(['app.custom', 'App\\TataType'], array_keys($solutions));
+        $this->assertSame($custom, $solutions['app.custom']);
+        $this->assertSame(['App\\TataType' => 1], $this->instantiations);
+    }
+
+    public function testRegisteringTheTypesAgainForgetsTheFormerOnes(): void
+    {
+        $resolver = $this->createTypeResolver();
+        $resolver->getSolution('Toto');
+        $resolver->setSolutionsFromFactory(
+            fn (string $id): ObjectType => new ObjectType(['name' => 'Other', 'fields' => []]),
+            ['Other' => 'App\\OtherType']
+        );
+
+        $this->assertFalse($resolver->hasSolution('App\\TotoType'));
+        $this->assertNull($resolver->getSolution('App\\TotoType'));
+        $this->assertSame(['App\\OtherType'], array_keys($resolver->getSolutions()));
+    }
+
     private function createTypeResolver(): TypeResolver
     {
         $resolver = new TypeResolver();
+        $this->registerTypes($resolver);
+
+        return $resolver;
+    }
+
+    private function registerTypes(TypeResolver $resolver): void
+    {
         $resolver->setSolutionsFromFactory(
             function (string $id): ObjectType {
                 $this->instantiations[$id] = ($this->instantiations[$id] ?? 0) + 1;
@@ -208,7 +259,5 @@ final class FactorySolutionsResolverTest extends TestCase
             ['Toto' => 'App\\TotoType', 'Tata' => 'App\\TataType'],
             ['generated' => true]
         );
-
-        return $resolver;
     }
 }

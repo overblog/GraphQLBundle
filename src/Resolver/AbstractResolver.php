@@ -12,6 +12,7 @@ use function array_flip;
 use function array_key_exists;
 use function array_keys;
 use function array_replace;
+use function array_values;
 use function count;
 
 abstract class AbstractResolver implements FluentResolverInterface, ResetInterface
@@ -68,6 +69,11 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
      * @var array<string, string>|null solution id => alias, only built when a solution is addressed by its id
      */
     private ?array $factorySolutionAliases = null;
+
+    /**
+     * @var array<string, string> solution id => alias, of the solutions asked for by their alias so far
+     */
+    private array $requestedFactorySolutions = [];
 
     /**
      * @var array<string, mixed> options shared by the solutions of the factory
@@ -140,6 +146,7 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
         $this->compiledSolutionFactory = $factory;
         $this->factorySolutionIds = $ids;
         $this->factorySolutionAliases = null;
+        $this->requestedFactorySolutions = [];
         $this->factorySolutionOptions = $options;
 
         return $this;
@@ -250,8 +257,16 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
         if (isset($this->aliases[$id])) {
             $id = $this->aliases[$id];
         } elseif (isset($this->factorySolutionIds[$id])) {
+            $alias = $id;
             $id = $this->factorySolutionIds[$id];
             $fromFactory = true;
+            // known from here on, hasSolution() does not have to look the id up in all of them
+            $this->requestedFactorySolutions[$id] = $alias;
+        }
+
+        // asked with the resolved id: a subclass can override hasSolution() to hide a solution
+        if (!$this->hasSolution($id)) {
+            return null;
         }
 
         // runtime registered solutions take precedence over compiled ones
@@ -320,6 +335,10 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
             return null;
         }
 
+        if (isset($this->requestedFactorySolutions[$id])) {
+            return $this->requestedFactorySolutions[$id];
+        }
+
         $this->factorySolutionAliases ??= array_flip($this->factorySolutionIds);
 
         return isset($this->factorySolutionAliases[$id]) ? (string) $this->factorySolutionAliases[$id] : null;
@@ -337,15 +356,19 @@ abstract class AbstractResolver implements FluentResolverInterface, ResetInterfa
      */
     private function loadSolutions(): array
     {
+        $names = [
+            ...array_keys($this->lazySolutionOptions),
+            ...array_values($this->factorySolutionIds),
+            ...array_keys($this->solutionsFactory),
+        ];
+
         $solutions = [];
-        foreach ($this->lazySolutionOptions as $name => $options) {
-            $solutions[$name] = $this->loadSolution((string) $name);
-        }
-        foreach ($this->factorySolutionIds as $name) {
-            $solutions[$name] = $this->loadSolution($name);
-        }
-        foreach ($this->solutionsFactory as $name => $factory) {
-            $solutions[$name] = $this->loadSolution((string) $name);
+        foreach ($names as $name) {
+            // an id can also be the alias of another solution, which is the one loaded (and returned) then
+            $id = $this->aliases[$name] ?? $this->factorySolutionIds[$name] ?? (string) $name;
+            if ($this->hasSolution($id)) {
+                $solutions[$id] = $this->loadSolution((string) $name);
+            }
         }
 
         return $solutions;
