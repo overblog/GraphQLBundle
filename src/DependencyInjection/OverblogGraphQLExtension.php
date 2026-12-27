@@ -146,6 +146,7 @@ final class OverblogGraphQLExtension extends Extension
         $container->setParameter($this->getAlias().'.class_namespace', $config['definitions']['class_namespace']);
         $container->setParameter($this->getAlias().'.cache_dir', $config['definitions']['cache_dir']);
         $container->setParameter($this->getAlias().'.cache_dir_permissions', $config['definitions']['cache_dir_permissions']);
+        $container->setParameter($this->getAlias().'.generated_types_as_services', $config['definitions']['generated_types_as_services']);
         $container->setParameter($this->getAlias().'.argument_class', $config['definitions']['argument_class']);
     }
 
