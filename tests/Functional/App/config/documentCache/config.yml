@@ -1,0 +1,23 @@
+imports:
+    - { resource: ../config.yml }
+    - { resource: ../connection/services.yml }
+
+services:
+    app.graphql_document_cache:
+        class: Symfony\Component\Cache\Adapter\ArrayAdapter
+        public: true
+
+overblog_graphql:
+    document_cache: app.graphql_document_cache
+    security:
+        query_max_complexity: '10'
+    definitions:
+        class_namespace: "Overblog\\GraphQLBundle\\DocumentCache\\__DEFINITIONS__"
+        schema:
+            query: Query
+            mutation: ~
+        mappings:
+            types:
+                -
+                    type: yaml
+                    dir: "%kernel.project_dir%/config/queryComplexity/mapping"
